@@ -26,7 +26,7 @@ ip-geo-search 是一个本地运行的 IP 与域名地理位置查询工具，�
 | 解析 | 查询前先做域名到 IP 解析，批量域名会展开为多条结果。 |
 | DNS | 支持 A、AAAA、CNAME、MX、NS 记录查询与反向 DNS 查询。 |
 | 归属 | 通过 RDAP / WHOIS 汇总公网 IP 归属与分配信息。 |
-| 情报 | DNSBL 黑名单检查，启发式识别代理、VPN、Tor、CDN、托管、移动网络与私有地址，并对 80/443 端口做 TCP 连通探测。 |
+| 情报 | DNSBL 黑名单检查（11 个列表，含类别、返回码含义与移除链接，过滤拒答码与“仅供参考”级收录），启发式识别代理、VPN、Tor、CDN、托管、移动网络与私有地址，并对 80/443 端口做 TCP 连通探测。 |
 | 时区 | 从城市级数据集 / GeoIP2 提取 IP 所在时区（无数据时对单一主体时区国家映射兜底），对比设备时区并提示是否存在偏差。 |
 | 地图 | 腾讯地图 GL JS 在线底图、单点与多点标注、同坐标聚合、批量筛选、可选热力图与顺序连线、丰富弹窗，以及点击结果定位。 |
 | 历史 | 查询历史支持一键重查、收藏、单条删除与全部清空。 |
@@ -243,7 +243,7 @@ ip-geo-search is a locally-run IP and domain geolocation search tool with a play
 | Resolution | Domain-to-IP resolution before geolocation; batch domains expand resolved addresses into result rows. |
 | DNS | A / AAAA / CNAME / MX / NS record lookup and reverse DNS lookup. |
 | Ownership | RDAP / WHOIS summary for public IP ownership and allocation data. |
-| Intelligence | DNSBL blacklist checks; heuristic proxy, VPN, Tor, CDN, hosting, mobile, and private detection; TCP probe on ports 80 and 443. |
+| Intelligence | DNSBL blacklist checks (11 lists with categories, return-code meanings, and removal links; reject codes and reference-only listings are not treated as hits); heuristic proxy, VPN, Tor, CDN, hosting, mobile, and private detection; TCP probe on ports 80 and 443. |
 | Timezone | Extracts the IP timezone from the city dataset / GeoIP2 (with a country-map fallback for single-timezone countries) and compares it with the device timezone. |
 | Map | Tencent Maps GL JS basemap, single- and multi-point markers, same-coordinate grouping, batch filters, optional heatmap and order lines, rich popups, and click-to-focus. |
 | History | Query history with one-click re-query, favorites, item deletion, and clear-all. |

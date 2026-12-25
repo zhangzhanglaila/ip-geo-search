@@ -1307,3 +1307,57 @@ body.theme-dark .api-grid code {
   color: var(--muted);
   font-size: 11px;
 }
+
+/* 黑名单明细表 */
+.dnsbl-table {
+  display: grid;
+  gap: 8px;
+}
+
+.dnsbl-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(160px, 2fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.dnsbl-row div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dnsbl-row span,
+.dnsbl-row small {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.dnsbl-row.listed {
+  border-color: var(--pink);
+  background: rgba(255, 122, 182, 0.12);
+}
+
+.dnsbl-row.listed .dnsbl-status {
+  color: #c2185b;
+  font-weight: 900;
+}
+
+.dnsbl-row.reference {
+  border-color: var(--yellow);
+}
+
+.dnsbl-row.blocked,
+.dnsbl-row.error {
+  opacity: 0.72;
+}
+
+.dnsbl-row a {
+  color: var(--blue);
+  font-weight: 800;
+  text-decoration: none;
+}

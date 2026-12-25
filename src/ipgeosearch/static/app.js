@@ -817,6 +817,7 @@ function renderIntel(data) {
   const dnsbl = intel.dnsbl || {};
   const probeRows = Array.isArray(probe.results) ? probe.results : [];
   const dnsblMatches = Array.isArray(dnsbl.matches) ? dnsbl.matches : [];
+  const dnsblRows = Array.isArray(dnsbl.results) ? dnsbl.results : [];
   const rdapEntities = Array.isArray(rdapInfo.entities) ? rdapInfo.entities : [];
 
   const cards = [
@@ -835,9 +836,26 @@ function renderIntel(data) {
     ]),
     intelCard("DNSBL 黑名单", [
       ["检测状态", dnsbl.checked ? "已检测" : dnsbl.reason || "未检测"],
-      ["命中数量", String(dnsblMatches.length)],
-      ["命中来源", dnsblMatches.map((item) => item.zone).join("、") || "-"]
+      ["命中数量", String(dnsblMatches.filter((item) => item.status !== "reference").length)],
+      ["命中来源", dnsblMatches.filter((item) => item.status !== "reference").map((item) => item.zone).join("、") || "-"]
     ]),
+    dnsblRows.length ? `
+      <article class="intel-card dnsbl-table-card">
+        <strong>黑名单明细</strong>
+        <div class="dnsbl-table">
+          ${dnsblRows.map((row) => {
+            const label = { listed: "已收录", reference: "仅供参考", clean: "干净", blocked: "被拒答", error: "查询失败" }[row.status] || row.status;
+            return `
+              <div class="dnsbl-row ${escapeHtml(row.status || "")}">
+                <div><b>${escapeHtml(row.name || row.zone)}</b><span>${escapeHtml(row.category || "")}</span></div>
+                <div><span class="dnsbl-status">${escapeHtml(label)}</span>${row.meaning ? `<small>${escapeHtml(row.meaning)}${row.code ? ` (${escapeHtml(row.code)})` : ""}</small>` : ""}</div>
+                ${row.status === "listed" || row.status === "reference" ? (row.removeUrl ? `<a href="${escapeHtml(row.removeUrl)}" target="_blank" rel="noreferrer noopener">申请移除</a>` : "") : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </article>
+    ` : "",
     intelCard("RDAP / WHOIS", [
       ["机构", rdapInfo.name || rdapInfo.handle || rdap.error || rdap.reason || "-"],
       ["国家", rdapInfo.country || "-"],

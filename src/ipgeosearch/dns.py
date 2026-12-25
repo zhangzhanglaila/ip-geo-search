@@ -16,6 +16,7 @@ import os
 import random
 import socket
 import struct
+from concurrent.futures import ThreadPoolExecutor
 
 DNS_RECORD_TYPES = {
     "A": 1,
@@ -27,11 +28,118 @@ DNS_RECORD_TYPES = {
 DNS_TYPE_NAMES = {value: key for key, value in DNS_RECORD_TYPES.items()}
 DNS_TIMEOUT_SECONDS = 3.0
 DEFAULT_DNS_SERVER = "223.5.5.5"
-DNSBL_ZONES = (
-    "zen.spamhaus.org",
-    "bl.spamcop.net",
-    "dnsbl.sorbs.net",
+# 每个黑名单：查询域名、展示名、类别、是否仅供参考（只描述网段/ASN）、返回码含义与移除页。
+# Spamhaus 对公共解析器会返回 127.255.255.x 拒答码，因此必须带专用解析器；其拒答码在下方过滤。
+DNSBL_ZONES: tuple[dict[str, object], ...] = (
+    {
+        "zone": "zen.spamhaus.org",
+        "name": "Spamhaus ZEN",
+        "category": "垃圾邮件/恶意软件来源",
+        "referenceOnly": False,
+        "removeUrl": "https://check.spamhaus.org/",
+        "rcodes": {
+            "127.0.0.2": "SBL：已知垃圾邮件或恶意软件来源",
+            "127.0.0.3": "SBL：按 ASN 策略收录",
+            "127.0.0.4": "XBL：僵尸网络或被入侵主机",
+            "127.0.0.9": "DROP：被劫持的网段（仅参考）",
+            "127.0.0.10": "PBL：动态/住宅 IP 不应直发邮件",
+            "127.0.0.11": "PBL：按 ASN 策略收录",
+        },
+    },
+    {
+        "zone": "bl.spamcop.net",
+        "name": "SpamCop Blocking List",
+        "category": "垃圾邮件来源",
+        "referenceOnly": False,
+        "removeUrl": "https://www.spamcop.net/bl.shtml",
+        "rcodes": {"127.0.0.2": "已收录：垃圾邮件来源"},
+    },
+    {
+        "zone": "dnsbl.dronebl.org",
+        "name": "DroneBL",
+        "category": "开放代理",
+        "referenceOnly": False,
+        "removeUrl": "https://dronebl.org/lookup",
+        "rcodes": {
+            "127.0.0.3": "IRC 机器人/代理",
+            "127.0.0.5": "受控主机",
+            "127.0.0.6": "被入侵主机",
+            "127.0.0.7": "Tor 出口节点",
+            "127.0.0.8": "开放代理",
+            "127.0.0.9": "开放 SOCKS 代理",
+            "127.0.0.14": "开放 HTTP 代理",
+            "127.0.0.17": "开放 VPN",
+        },
+    },
+    {
+        "zone": "psbl.surriel.com",
+        "name": "Passive Spam Block List",
+        "category": "垃圾邮件来源",
+        "referenceOnly": False,
+        "removeUrl": "https://psbl.org/remove",
+        "rcodes": {"127.0.0.2": "已收录：垃圾邮件来源"},
+    },
+    {
+        "zone": "bl.blocklist.de",
+        "name": "blocklist.de",
+        "category": "攻击来源",
+        "referenceOnly": False,
+        "removeUrl": "https://www.blocklist.de/en/requestremove.html",
+        "rcodes": {"127.0.0.2": "已收录：近期攻击/暴力破解来源"},
+    },
+    {
+        "zone": "all.s5h.net",
+        "name": "all.s5h.net",
+        "category": "垃圾邮件来源",
+        "referenceOnly": False,
+        "removeUrl": "https://www.s5h.net/",
+        "rcodes": {"127.0.0.2": "已收录：垃圾邮件来源"},
+    },
+    {
+        "zone": "dnsbl-1.uceprotect.net",
+        "name": "UCEPROTECT Level 1",
+        "category": "垃圾邮件来源",
+        "referenceOnly": False,
+        "removeUrl": "https://www.uceprotect.net/en/rblcheck.php",
+        "rcodes": {"127.0.0.2": "已收录：单个 IP 来源"},
+    },
+    {
+        "zone": "dnsbl-2.uceprotect.net",
+        "name": "UCEPROTECT Level 2",
+        "category": "垃圾邮件来源",
+        "referenceOnly": True,
+        "removeUrl": "https://www.uceprotect.net/en/rblcheck.php",
+        "rcodes": {"127.0.0.2": "参考：整个网段被收录，不代表本 IP 本身"},
+    },
+    {
+        "zone": "dnsbl-3.uceprotect.net",
+        "name": "UCEPROTECT Level 3",
+        "category": "垃圾邮件来源",
+        "referenceOnly": True,
+        "removeUrl": "https://www.uceprotect.net/en/rblcheck.php",
+        "rcodes": {"127.0.0.2": "参考：整个 ASN 被收录，不代表本 IP 本身"},
+    },
+    {
+        "zone": "dnsbl.spfbl.net",
+        "name": "SPFBL",
+        "category": "垃圾邮件来源",
+        "referenceOnly": False,
+        "removeUrl": "https://spfbl.net/en/",
+        "rcodes": {"127.0.0.4": "已收录：动态 IP"},
+    },
+    {
+        "zone": "bl.nordspam.com",
+        "name": "NordSpam",
+        "category": "垃圾邮件来源",
+        "referenceOnly": False,
+        "removeUrl": "https://www.nordspam.com/",
+        "rcodes": {"127.0.0.2": "已收录：垃圾邮件来源"},
+    },
 )
+DNSBL_QUERY_TIMEOUT_SECONDS = 3.0
+
+# Spamhaus 对公共解析器返回 127.255.255.252-255（拒答/查询上限），不能当作命中。
+DNSBL_REJECT_PREFIX = "127.255.255."
 
 
 def dns_server() -> str:
@@ -214,23 +322,82 @@ def reverse_lookup(ip: str) -> dict[str, object]:
         return {"ip": ip, "hostname": "", "aliases": [], "addresses": [], "error": str(exc)}
 
 
+def _classify_dnsbl_response(zone_config: dict[str, object], records: list[dict[str, object]]) -> dict[str, object]:
+    codes = [str(record.get("value")) for record in records if record.get("value")]
+    rcodes = zone_config.get("rcodes") or {}
+    if any(code.startswith(DNSBL_REJECT_PREFIX) for code in codes):
+        return {
+            "status": "blocked",
+            "code": codes[0],
+            "meaning": "查询被该列表拒绝（需要专用解析器或已达查询上限），不计入评分",
+        }
+    matched = [code for code in codes if not code.startswith(DNSBL_REJECT_PREFIX)]
+    if not matched:
+        return {"status": "clean", "code": "", "meaning": ""}
+    code = matched[0]
+    meaning = str(rcodes.get(code, "已收录")) if isinstance(rcodes, dict) else "已收录"
+    status = "reference" if zone_config.get("referenceOnly") else "listed"
+    return {"status": status, "code": code, "meaning": meaning}
+
+
+def _query_one_dnsbl(zone_config: dict[str, object], reversed_ip: str, server: str) -> dict[str, object]:
+    zone = str(zone_config["zone"])
+    row: dict[str, object] = {
+        "zone": zone,
+        "name": zone_config.get("name", zone),
+        "category": zone_config.get("category", ""),
+        "referenceOnly": bool(zone_config.get("referenceOnly")),
+        "removeUrl": zone_config.get("removeUrl", ""),
+        "status": "error",
+        "code": "",
+        "meaning": "",
+    }
+    try:
+        records = query_server(f"{reversed_ip}.{zone}", DNS_RECORD_TYPES["A"], server)
+    except Exception as exc:
+        row["error"] = str(exc)
+        return row
+    row.update(_classify_dnsbl_response(zone_config, records))
+    return row
+
+
 def dnsbl_lookup(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> dict[str, object]:
-    """查询若干 DNSBL 黑名单；本应用只支持 IPv4、且只查公网地址。"""
+    """查询若干 DNSBL 黑名单（并行）；本应用只支持 IPv4、且只查公网地址。"""
     if ip.version != 4:
-        return {"checked": False, "reason": "DNSBL only supports IPv4 in this app", "matches": [], "errors": {}}
+        return {
+            "checked": False,
+            "reason": "DNSBL only supports IPv4 in this app",
+            "matches": [],
+            "results": [],
+            "errors": {},
+        }
     if not ip.is_global:
-        return {"checked": False, "reason": "non-global address", "matches": [], "errors": {}}
+        return {"checked": False, "reason": "non-global address", "matches": [], "results": [], "errors": {}}
 
     server = dns_server()
     reversed_ip = ".".join(reversed(str(ip).split(".")))
+    with ThreadPoolExecutor(max_workers=min(6, len(DNSBL_ZONES))) as pool:
+        rows = list(pool.map(lambda config: _query_one_dnsbl(config, reversed_ip, server), DNSBL_ZONES))
+
     matches: list[dict[str, object]] = []
     errors: dict[str, str] = {}
-    for zone in DNSBL_ZONES:
-        query = f"{reversed_ip}.{zone}"
-        try:
-            records = query_server(query, DNS_RECORD_TYPES["A"], server)
-            if records:
-                matches.append({"zone": zone, "records": records})
-        except Exception as exc:
-            errors[zone] = str(exc)
-    return {"checked": True, "server": server, "matches": matches, "errors": errors}
+    for row in rows:
+        if row["status"] in ("listed", "reference"):
+            matches.append(
+                {
+                    "zone": row["zone"],
+                    "records": [{"type": "A", "value": row["code"], "ttl": None, "source": "dns"}],
+                    "status": row["status"],
+                    "meaning": row["meaning"],
+                    "referenceOnly": row["referenceOnly"],
+                }
+            )
+        elif row["status"] == "error":
+            errors[str(row["zone"])] = str(row.get("error", "query failed"))
+    return {
+        "checked": True,
+        "server": server,
+        "matches": matches,
+        "results": rows,
+        "errors": errors,
+    }

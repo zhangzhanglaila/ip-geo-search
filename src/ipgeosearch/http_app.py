@@ -307,14 +307,14 @@ class LookupHandler(BaseHTTPRequestHandler):
         zones = [
             str(item.get("zone"))
             for item in (dnsbl_matches if isinstance(dnsbl_matches, list) else [])
-            if isinstance(item, dict) and item.get("zone")
+            if isinstance(item, dict) and item.get("zone") and item.get("status") != "reference"
         ]
         tor_exit = tor_payload.get("isTorExit") if tor_payload.get("checked") else None
         privacy = scoring.classify(
             ip,
             lookup_payload,
             extra_text=str(reverse_payload.get("hostname", "")),
-            dnsbl_listed=bool(dnsbl_matches),
+            dnsbl_listed=bool(zones),
             dnsbl_zones=zones,
             tor_exit=tor_exit if isinstance(tor_exit, bool) else None,
         )

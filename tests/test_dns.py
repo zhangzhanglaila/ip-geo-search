@@ -125,3 +125,27 @@ def test_decode_returns_empty_for_unknown_type():
 def test_record_type_table_is_consistent():
     assert DNS_RECORD_TYPES["A"] == 1
     assert set(DNS_RECORD_TYPES) == {"A", "AAAA", "CNAME", "MX", "NS"}
+
+
+def test_dnsbl_reject_code_is_not_treated_as_listed():
+    from ipgeosearch.dns import _classify_dnsbl_response
+
+    config = {"zone": "zen.spamhaus.org", "referenceOnly": False, "rcodes": {"127.0.0.2": "SBL"}}
+    blocked = _classify_dnsbl_response(config, [{"value": "127.255.255.254"}])
+    assert blocked["status"] == "blocked"
+    assert blocked["meaning"].startswith("查询被该列表拒绝")
+
+    listed = _classify_dnsbl_response(config, [{"value": "127.0.0.2"}])
+    assert listed["status"] == "listed"
+    assert listed["meaning"] == "SBL"
+
+    clean = _classify_dnsbl_response(config, [])
+    assert clean["status"] == "clean"
+
+
+def test_dnsbl_reference_only_is_marked_reference():
+    from ipgeosearch.dns import _classify_dnsbl_response
+
+    config = {"zone": "dnsbl-2.uceprotect.net", "referenceOnly": True, "rcodes": {"127.0.0.2": "网段"}}
+    result = _classify_dnsbl_response(config, [{"value": "127.0.0.2"}])
+    assert result["status"] == "reference"
