@@ -195,6 +195,22 @@
         </table>
       </section>
 
+      <section class="panel browser-panel">
+        <header>
+          <span>●</span>
+          <h2>浏览器与设备信息</h2>
+          <button type="button" class="mini-action" id="refreshBrowserButton">刷新</button>
+        </header>
+        <div class="browser-grid" id="browserResults" aria-live="polite"></div>
+        <div class="tool-actions browser-actions">
+          <button type="button" id="webrtcButton">检测 WebRTC 候选地址</button>
+          <button type="button" id="fingerprintButton">计算浏览器指纹</button>
+          <button type="button" id="copyBrowserButton">复制</button>
+        </div>
+        <div class="webrtc-results" id="webrtcResults"></div>
+        <div class="fingerprint-result" id="fingerprintResult"></div>
+      </section>
+
       <section class="panel api-panel">
         <header><span>●</span><h2>API 文档</h2></header>
         <div class="api-grid">

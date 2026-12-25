@@ -44,6 +44,13 @@ const analysisBody = document.querySelector("#analysisBody");
 const mapNote = document.querySelector("#mapNote");
 const timezoneResults = document.querySelector("#timezoneResults");
 const consensusResults = document.querySelector("#consensusResults");
+const browserResults = document.querySelector("#browserResults");
+const refreshBrowserButton = document.querySelector("#refreshBrowserButton");
+const webrtcButton = document.querySelector("#webrtcButton");
+const fingerprintButton = document.querySelector("#fingerprintButton");
+const copyBrowserButton = document.querySelector("#copyBrowserButton");
+const webrtcResults = document.querySelector("#webrtcResults");
+const fingerprintResult = document.querySelector("#fingerprintResult");
 
 const HISTORY_KEY = "ipgeosearch.history";
 const THEME_KEY = "ipgeosearch.theme";
@@ -115,6 +122,7 @@ state.chinaCoordinatesReady = loadChinaCoordinates();
 state.mapReady = initMap();
 applyTheme(readTheme());
 renderAnalysis();
+renderBrowserInfo();
 renderHistory();
 
 singleModeButton.addEventListener("click", () => setMode("single"));
@@ -163,6 +171,15 @@ form.addEventListener("submit", async (event) => {
 });
 
 batchButton.addEventListener("click", runBatchLookup);
+
+refreshBrowserButton?.addEventListener("click", renderBrowserInfo);
+webrtcButton?.addEventListener("click", detectWebRtc);
+fingerprintButton?.addEventListener("click", computeFingerprint);
+copyBrowserButton?.addEventListener("click", async () => {
+  const lines = Object.entries(browserInfo()).map(([label, value]) => `${label}: ${value}`);
+  if (fingerprintResult?.textContent?.trim()) lines.push(`fingerprint: ${fingerprintResult.textContent.trim()}`);
+  await copyText(lines.join("\n"), copyBrowserButton);
+});
 
 myIpButton?.addEventListener("click", async () => {
   myIpButton.disabled = true;
@@ -1340,6 +1357,140 @@ function renderConsensus(data = null) {
         <tbody>${rows}</tbody>
       </table>
     ` : ""}
+  `;
+}
+
+function browserInfo() {
+  const nav = navigator;
+  const tz = deviceTimezone();
+  const offset = -new Date().getTimezoneOffset();
+  return {
+    "User Agent": nav.userAgent || "-",
+    "平台": nav.platform || "-",
+    "语言": (nav.languages || [nav.language]).filter(Boolean).join(", ") || "-",
+    "时区": `${tz || "未知"}（${formatTimezoneOffset(offset)}）`,
+    "屏幕": `${screen.width}×${screen.height} @${window.devicePixelRatio || 1}x`,
+    "视口": `${window.innerWidth}×${window.innerHeight}`,
+    "CPU 核心": String(nav.hardwareConcurrency || "未知"),
+    "设备内存": nav.deviceMemory ? `${nav.deviceMemory} GB` : "未知",
+    "触摸支持": "ontouchstart" in window ? "支持" : "不支持",
+    "Cookie 可用": nav.cookieEnabled ? "是" : "否",
+    "Do Not Track": nav.doNotTrack || "未设置"
+  };
+}
+
+function renderBrowserInfo() {
+  if (!browserResults) return;
+  const rows = Object.entries(browserInfo());
+  browserResults.innerHTML = rows.map(([label, value]) => `
+    <div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>
+  `).join("");
+}
+
+async function detectWebRtc() {
+  if (!webrtcResults) return;
+  if (typeof window.RTCPeerConnection !== "function") {
+    webrtcResults.innerHTML = `<div class="tz-empty">当前浏览器不支持 WebRTC。</div>`;
+    return;
+  }
+  webrtcResults.innerHTML = `<div class="tz-empty">正在收集 ICE 候选（约 3 秒）...</div>`;
+  const candidates = new Map();
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  const collect = (event) => {
+    if (!event.candidate?.candidate) return;
+    const parts = event.candidate.candidate.split(" ");
+    const address = parts[4];
+    if (!address) return;
+    candidates.set(address, { address, type: parts[7] || "", protocol: parts[2] || "" });
+  };
+  pc.onicecandidate = collect;
+  try {
+    pc.createDataChannel("probe");
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await new Promise((resolve) => {
+      const timer = window.setTimeout(resolve, 3000);
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === "complete") {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+    });
+  } catch (error) {
+    webrtcResults.innerHTML = `<div class="tz-empty">WebRTC 检测失败：${escapeHtml(error.message)}</div>`;
+    return;
+  } finally {
+    pc.close();
+  }
+  const rows = [...candidates.values()];
+  if (!rows.length) {
+    webrtcResults.innerHTML = `<div class="tz-empty">未收集到任何 ICE 候选（可能被浏览器或隐私设置阻止）。</div>`;
+    return;
+  }
+  webrtcResults.innerHTML = `
+    <table class="consensus-table">
+      <thead><tr><th>候选地址</th><th>类型</th><th>协议</th></tr></thead>
+      <tbody>
+        ${rows.map((row) => `<tr><td>${escapeHtml(row.address)}</td><td>${escapeHtml(row.type)}</td><td>${escapeHtml(row.protocol)}</td></tr>`).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+async function computeFingerprint() {
+  if (!fingerprintResult) return;
+  fingerprintResult.innerHTML = `<div class="tz-empty">正在计算指纹...</div>`;
+  const components = {
+    ua: navigator.userAgent,
+    language: navigator.language,
+    languages: (navigator.languages || []).join(","),
+    platform: navigator.platform,
+    timezone: deviceTimezone(),
+    offset: -new Date().getTimezoneOffset(),
+    screen: `${screen.width}x${screen.height}x${window.devicePixelRatio || 1}`,
+    cores: navigator.hardwareConcurrency || "",
+    memory: navigator.deviceMemory || "",
+    touch: "ontouchstart" in window
+  };
+  try {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.textBaseline = "top";
+      ctx.font = "14px 'Arial'";
+      ctx.fillStyle = "#f60";
+      ctx.fillRect(125, 1, 62, 20);
+      ctx.fillStyle = "#069";
+      ctx.fillText("IPGeoSearch 指纹测试 🦊", 2, 15);
+      ctx.fillStyle = "rgba(102, 204, 0, 0.7)";
+      ctx.fillText("IPGeoSearch 指纹测试 🦊", 4, 17);
+      components.canvas = canvas.toDataURL();
+    }
+    const gl = document.createElement("canvas").getContext("webgl");
+    if (gl) {
+      const debug = gl.getExtension("WEBGL_debug_renderer_info");
+      components.webgl = debug ? `${gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)} / ${gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)}` : gl.getParameter(gl.RENDERER);
+    }
+  } catch {
+    // 忽略绘图异常，继续用已有组件
+  }
+  const raw = JSON.stringify(components);
+  let hash = "";
+  if (window.crypto?.subtle) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+    hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  } else {
+    hash = `未加密环境：${raw.slice(0, 64)}...`;
+  }
+  fingerprintResult.innerHTML = `
+    <div><span>组合指纹（SHA-256，本地计算）</span><strong class="fingerprint-hash">${escapeHtml(hash)}</strong></div>
+    <ul class="fingerprint-components">
+      ${Object.entries(components).map(([key, value]) => {
+        const text = String(value);
+        return `<li><span>${escapeHtml(key)}</span><b>${escapeHtml(text.length > 90 ? `${text.slice(0, 90)}...` : text)}</b></li>`;
+      }).join("")}
+    </ul>
   `;
 }
 

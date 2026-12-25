@@ -1439,3 +1439,66 @@ body.theme-dark .api-grid code {
   color: var(--muted);
   font-weight: 800;
 }
+
+/* 浏览器与设备信息 */
+.browser-panel .browser-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.browser-grid div {
+  padding: 10px 12px;
+  border: 2px solid var(--outline);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.browser-grid span {
+  display: block;
+  color: var(--muted);
+  font-weight: 750;
+}
+
+.browser-grid strong {
+  display: block;
+  word-break: break-all;
+}
+
+.browser-actions {
+  margin-top: 12px;
+}
+
+.webrtc-results,
+.fingerprint-result {
+  margin-top: 12px;
+  font-size: 12px;
+}
+
+.fingerprint-hash {
+  display: block;
+  word-break: break-all;
+  font-family: Consolas, monospace;
+}
+
+.fingerprint-components {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fingerprint-components li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.fingerprint-components span {
+  color: var(--muted);
+  font-weight: 700;
+}
