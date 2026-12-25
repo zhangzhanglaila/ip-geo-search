@@ -322,6 +322,35 @@ def test_route_table_covers_every_documented_endpoint():
         "/reverse-dns",
         "/intel",
         "/probe",
+        "/whoami",
     }
     for handler_name in server_module.LookupHandler.ROUTES.values():
         assert callable(getattr(server_module.LookupHandler, handler_name))
+
+
+def test_whoami_reports_peer_address(base_url: str, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("IPGEOSEARCH_TRUST_PROXY", raising=False)
+    monkeypatch.delenv("IPGEOSEARCH_PUBLIC_IP_URL", raising=False)
+    status, payload = get_json(f"{base_url}/whoami")
+    assert status == 200
+    assert payload["ip"] == "127.0.0.1"
+    assert payload["source"] == "socket"
+    assert payload["private"] is True
+    assert payload["loopback"] is True
+    assert payload["note"]
+
+
+def test_whoami_trusts_forwarded_header_only_when_enabled(base_url: str, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("IPGEOSEARCH_TRUST_PROXY", raising=False)
+    request = urllib.request.Request(f"{base_url}/whoami", headers={"X-Forwarded-For": "8.8.8.8, 10.0.0.1"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    assert payload["ip"] == "127.0.0.1"
+    assert payload["source"] == "socket"
+
+    monkeypatch.setenv("IPGEOSEARCH_TRUST_PROXY", "1")
+    request = urllib.request.Request(f"{base_url}/whoami", headers={"X-Forwarded-For": "8.8.8.8, 10.0.0.1"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    assert payload["ip"] == "8.8.8.8"
+    assert payload["source"] == "forwarded"

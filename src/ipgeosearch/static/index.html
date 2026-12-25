@@ -47,8 +47,10 @@
             aria-label="IP address or domain"
             placeholder="请输入 IP 或域名"
           />
+          <button type="button" id="myIpButton" class="ghost-action" title="查询服务端看到的访问者地址（可选配置 IPGEOSEARCH_PUBLIC_IP_URL 获取公网 IP）">我的 IP</button>
           <button type="submit">立即查询</button>
         </form>
+        <div class="whoami-note" id="whoamiNote" aria-live="polite"></div>
       </section>
 
       <section class="utility-grid is-hidden" id="multiTools">

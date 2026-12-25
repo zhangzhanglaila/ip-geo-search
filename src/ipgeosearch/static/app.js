@@ -1,5 +1,7 @@
 const form = document.querySelector("#searchForm");
 const ipInput = document.querySelector("#ipInput");
+const myIpButton = document.querySelector("#myIpButton");
+const whoamiNote = document.querySelector("#whoamiNote");
 const singleModeButton = document.querySelector("#singleModeButton");
 const batchModeButton = document.querySelector("#batchModeButton");
 const apiKeyButton = document.querySelector("#apiKeyButton");
@@ -161,6 +163,29 @@ form.addEventListener("submit", async (event) => {
 });
 
 batchButton.addEventListener("click", runBatchLookup);
+
+myIpButton?.addEventListener("click", async () => {
+  myIpButton.disabled = true;
+  whoamiNote.textContent = "正在检测访问者地址...";
+  try {
+    const response = await apiFetch("/whoami");
+    const payload = await response.json();
+    if (!response.ok && !payload.ip) throw new Error(payload.error || "检测失败");
+    if (payload.ip) {
+      ipInput.value = payload.ip;
+      const sourceLabel = { socket: "本机直连", forwarded: "代理转发", "public-echo": "公网回显" }[payload.source] || payload.source;
+      whoamiNote.textContent = payload.note
+        ? `检测到 ${payload.ip}（${sourceLabel}）：${payload.note}`
+        : `检测到访问者地址 ${payload.ip}（${sourceLabel}），已填入输入框。`;
+    } else {
+      whoamiNote.textContent = payload.error || "未能检测到访问者地址。";
+    }
+  } catch (error) {
+    whoamiNote.textContent = `检测失败：${error.message}`;
+  } finally {
+    myIpButton.disabled = false;
+  }
+});
 
 batchFilter.addEventListener("change", () => {
   renderCurrentBatchView();

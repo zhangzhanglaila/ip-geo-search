@@ -16,6 +16,8 @@ import mimetypes
 import os
 import socket
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -131,6 +133,7 @@ class LookupHandler(BaseHTTPRequestHandler):
         "/reverse-dns": "_send_reverse_dns",
         "/intel": "_send_intel",
         "/probe": "_send_probe",
+        "/whoami": "_send_whoami",
     }
 
     # --- 路由 ---------------------------------------------------------------
@@ -182,6 +185,57 @@ class LookupHandler(BaseHTTPRequestHandler):
         if not os.getenv("IPGEOSEARCH_API_KEY", ""):
             return False
         return path not in PUBLIC_PATHS and not path.startswith("/static/")
+
+    def _send_whoami(self, query: Query) -> None:
+        """返回服务端看到的访问者地址；可选通过公共回显地址探测真实公网 IP。"""
+        peer = self.client_address[0] if self.client_address else ""
+        source = "socket"
+        forwarded = self.headers.get("X-Forwarded-For", "") if os.getenv("IPGEOSEARCH_TRUST_PROXY", "") else ""
+        if forwarded.strip():
+            peer = forwarded.split(",")[0].strip()
+            source = "forwarded"
+        payload: dict[str, Any] = {"ip": peer, "source": source}
+
+        echo_url = os.getenv("IPGEOSEARCH_PUBLIC_IP_URL", "").strip()
+        if echo_url:
+            try:
+                request = urllib.request.Request(echo_url, headers={"User-Agent": "ip-geo-search/1.0"})
+                with urllib.request.urlopen(request, timeout=4) as response:
+                    body = response.read().decode("utf-8", errors="replace").strip()
+                try:
+                    parsed = json.loads(body)
+                    if isinstance(parsed, dict):
+                        candidate = parsed.get("ip") or parsed.get("origin") or ""
+                    else:
+                        candidate = str(parsed)
+                except ValueError:
+                    candidate = body.splitlines()[0] if body else ""
+                parsed_ip = parse_ip(candidate)
+                payload = {"ip": str(parsed_ip), "source": "public-echo", "peer": peer, "peerSource": source}
+            except Exception as exc:
+                payload = {"ip": peer, "source": source, "echoError": str(exc)}
+
+        try:
+            parsed_ip = parse_ip(payload.get("ip", ""))
+        except ValueError:
+            self._send_json({"error": "cannot determine client ip", **payload}, status=503)
+            return
+        payload.update(
+            {
+                "ip": str(parsed_ip),
+                "version": parsed_ip.version,
+                "global": parsed_ip.is_global,
+                "private": parsed_ip.is_private,
+                "loopback": parsed_ip.is_loopback,
+                "note": (
+                    "这是本机/内网地址，仅供本地使用；要获取公网地址请设置 "
+                    "IPGEOSEARCH_PUBLIC_IP_URL 指向一个 IP 回显服务。"
+                    if not parsed_ip.is_global
+                    else ""
+                ),
+            }
+        )
+        self._send_json(payload)
 
     def _is_authorized(self, query: Query) -> bool:
         expected = os.getenv("IPGEOSEARCH_API_KEY", "")

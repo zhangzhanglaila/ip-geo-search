@@ -101,6 +101,7 @@ python lookup.py 8.8.8.8 --source geoip2 --json
 | `/intel?ip=8.8.8.8` | 网络情报汇总。 |
 | `/rdap?ip=8.8.8.8` | RDAP / WHOIS 汇总。 |
 | `/probe?target=github.com` | TCP 连通探测。 |
+| `/whoami` | 返回服务端看到的访问者地址（可选 `IPGEOSEARCH_PUBLIC_IP_URL` 获取公网 IP）。 |
 | `/datasets` | 列出可用数据集。 |
 | `/health` | 健康检查。 |
 
@@ -162,6 +163,8 @@ docker run --rm -p 8787:8787 -e IPGEOSEARCH_API_KEY=change-me \
 | `IPGEOSEARCH_API_KEY` | 可选，设置后所有接口都要求携带密钥。 |
 | `DNS_SERVER` | 可选，DNS 记录与 DNSBL 查询使用的服务器，默认 `223.5.5.5`。 |
 | `IPGEOSEARCH_TOR_EXIT_LIST` | 可选，本地 Tor 出口 IP 列表文件；设置后不发起网络下载。 |
+| `IPGEOSEARCH_PUBLIC_IP_URL` | 可选，公网 IP 回显地址（如 `https://api.ipify.org`），供 `/whoami` 获取真实公网 IP。 |
+| `IPGEOSEARCH_TRUST_PROXY` | 可选，设为 `1` 时 `/whoami` 信任 `X-Forwarded-For`（仅限可信反向代理后使用）。 |
 
 旧变量名（`IP_UNIFIED_WORKSPACE`、`IP2REGION_ROOT`、`IP_LOCATION_DB_ROOT`、`GEOIP2_PYTHON_ROOT`、`GEOIP2_MMDB`）仍然兼容，但建议改用上表的新名字。
 
@@ -318,6 +321,7 @@ All endpoints are served by `python api.py`. Base URL: `http://127.0.0.1:8787`.
 | `/intel?ip=8.8.8.8` | Network intelligence summary. |
 | `/rdap?ip=8.8.8.8` | RDAP / WHOIS summary. |
 | `/probe?target=github.com` | TCP connectivity probe. |
+| `/whoami` | Address the server sees for the visitor (optional `IPGEOSEARCH_PUBLIC_IP_URL` for the public IP). |
 | `/datasets` | List available datasets. |
 | `/health` | Health check. |
 
@@ -379,6 +383,8 @@ Mounting only the sources you need is supported: an unmounted source reports an 
 | `IPGEOSEARCH_API_KEY` | Optional. When set, every endpoint requires the key. |
 | `DNS_SERVER` | Optional DNS server used for record and DNSBL lookups. Defaults to `223.5.5.5`. |
 | `IPGEOSEARCH_TOR_EXIT_LIST` | Optional local Tor exit IP list file; when set, no network download is attempted. |
+| `IPGEOSEARCH_PUBLIC_IP_URL` | Optional public IP echo URL (e.g. `https://api.ipify.org`) used by `/whoami` to obtain the real public IP. |
+| `IPGEOSEARCH_TRUST_PROXY` | Optional; set to `1` to make `/whoami` trust `X-Forwarded-For` (only behind a trusted reverse proxy). |
 
 The previous names (`IP_UNIFIED_WORKSPACE`, `IP2REGION_ROOT`, `IP_LOCATION_DB_ROOT`, `GEOIP2_PYTHON_ROOT`, `GEOIP2_MMDB`) still work, but the new names above are preferred.
 
