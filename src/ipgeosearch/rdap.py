@@ -35,6 +35,21 @@ def vcard_value(entity: dict[str, object], field_name: str) -> str:
     return ""
 
 
+def _collect_entities(raw_entities: object, depth: int = 0) -> list[dict[str, object]]:
+    """展开嵌套的 entities（如上一层机构下的 abuse 联系人）。"""
+    result: list[dict[str, object]] = []
+    if not isinstance(raw_entities, list) or depth > 2:
+        return result
+    for entity in raw_entities:
+        if not isinstance(entity, dict):
+            continue
+        result.append(entity)
+        nested = entity.get("entities")
+        if isinstance(nested, list):
+            result.extend(_collect_entities(nested, depth + 1))
+    return result
+
+
 def summarize(payload: dict[str, object]) -> dict[str, object]:
     events: dict[str, str] = {}
     for event in payload.get("events", []):
@@ -46,24 +61,37 @@ def summarize(payload: dict[str, object]) -> dict[str, object]:
             events[action] = date
 
     entities: list[dict[str, object]] = []
-    for entity in payload.get("entities", []):
-        if not isinstance(entity, dict):
-            continue
+    abuse_email = ""
+    for entity in _collect_entities(payload.get("entities")):
         name = vcard_value(entity, "fn")
         email = vcard_value(entity, "email")
-        roles = entity.get("roles") if isinstance(entity.get("roles"), list) else []
+        roles = [str(role) for role in entity.get("roles") if isinstance(entity.get("roles"), list)]
+        if "abuse" in {role.lower() for role in roles} and email and not abuse_email:
+            abuse_email = email
         if name or email or roles:
             entities.append({"name": name, "email": email, "roles": roles})
         if len(entities) >= MAX_ENTITIES:
             break
+
+    prefix = ""
+    start = str(payload.get("startAddress", "") or "")
+    end = str(payload.get("endAddress", "") or "")
+    if start and end:
+        try:
+            network = ipaddress.summarize_address_range(ipaddress.ip_address(start), ipaddress.ip_address(end))
+            prefix = network[0].compressed if len(network) == 1 else ", ".join(item.compressed for item in network[:4])
+        except ValueError:
+            prefix = ""
 
     return {
         "handle": payload.get("handle", ""),
         "name": payload.get("name", ""),
         "type": payload.get("type", ""),
         "country": payload.get("country", ""),
-        "startAddress": payload.get("startAddress", ""),
-        "endAddress": payload.get("endAddress", ""),
+        "startAddress": start,
+        "endAddress": end,
+        "prefix": prefix,
+        "abuseEmail": abuse_email,
         "events": events,
         "entities": entities,
         "rawStatus": payload.get("status", []),

@@ -888,6 +888,8 @@ function renderIntel(data) {
       ["机构", rdapInfo.name || rdapInfo.handle || rdap.error || rdap.reason || "-"],
       ["国家", rdapInfo.country || "-"],
       ["地址段", [rdapInfo.startAddress, rdapInfo.endAddress].filter(Boolean).join(" - ") || "-"],
+      ["前缀", rdapInfo.prefix || "-"],
+      ["滥用联系", rdapInfo.abuseEmail || "-"],
       ["联系人", rdapEntities.map((item) => item.name || item.email).filter(Boolean).join("、") || "-"]
     ]),
     intelCard("连通性检测", probeRows.length
