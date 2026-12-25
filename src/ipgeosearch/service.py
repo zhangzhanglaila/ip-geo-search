@@ -9,7 +9,7 @@ from collections import OrderedDict
 from copy import deepcopy
 from typing import Any
 
-from . import geo_meta, scoring, tor
+from . import consensus, geo_meta, scoring, tor
 from .config import Paths
 from .geoip2_adapter import GeoIp2Adapter
 from .ip2region_adapter import Ip2RegionAdapter
@@ -84,6 +84,7 @@ class IPGeoSearch:
         tor_exit = tor_payload.get("isTorExit") if tor_payload.get("checked") else None
         payload["risk"] = scoring.classify(parsed, payload, tor_exit=tor_exit if isinstance(tor_exit, bool) else None)
         payload["timezone"] = geo_meta.extract_timezone(payload)
+        payload["consensus"] = consensus.summarize(payload)
         self._cache_put(cache_key, payload)
         return deepcopy(payload)
 

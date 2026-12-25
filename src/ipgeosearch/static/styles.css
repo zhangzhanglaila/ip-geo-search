@@ -1361,3 +1361,68 @@ body.theme-dark .api-grid code {
   font-weight: 800;
   text-decoration: none;
 }
+
+/* 数据源一致性 */
+.consensus-panel .consensus-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.consensus-empty {
+  padding: 14px;
+  border: 2px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.consensus-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.consensus-badge {
+  padding: 4px 10px;
+  border: 2px solid var(--outline);
+  border-radius: 999px;
+  font-weight: 900;
+}
+
+.consensus-badge.ok {
+  background: rgba(53, 201, 111, 0.18);
+}
+
+.consensus-badge.warn {
+  background: rgba(255, 217, 90, 0.3);
+}
+
+.consensus-badge.low {
+  background: rgba(255, 122, 182, 0.2);
+}
+
+.consensus-candidates,
+.consensus-spread {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.consensus-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.consensus-table th,
+.consensus-table td {
+  padding: 6px 8px;
+  border-bottom: 2px solid var(--line);
+  text-align: left;
+}
+
+.consensus-table th {
+  color: var(--muted);
+  font-weight: 800;
+}

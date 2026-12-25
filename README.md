@@ -199,7 +199,7 @@ docker run --rm -p 8787:8787 -e IPGEOSEARCH_API_KEY=change-me \
 | `data` | 匹配到的位置、网络、ASN 或坐标数据。 |
 | `error` | 查询模块无法返回数据时的错误信息。 |
 
-响应还包含一个 `timezone` 字段（`{"id": "Asia/Shanghai", "source": "ip-location-db", "country": "CN"}`，无法确定时为 `null`）。默认数据集会在 `user-country`、`origin-asn` 之外自动加入一个存在的城市级数据集（优先 `dbip-city-lite`）。
+响应还包含一个 `timezone` 字段（`{"id": "Asia/Shanghai", "source": "ip-location-db", "country": "CN"}`，无法确定时为 `null`）和一个 `consensus` 字段：各数据源对国家/城市的投票、平票不断言城市、坐标离散度（km）、0–1 置信度与一致性说明。默认数据集会在 `user-country`、`origin-asn` 之外自动加入一个存在的城市级数据集（优先 `dbip-city-lite`）。
 
 除 `results` 之外，响应还包含一个 `risk` 字段：IP 类型判定与风险评分，含 `ipType`、`score`、`level`（`low` / `medium` / `high`）、`summary`、`tags`、`proxyLike`、`serverLike`、`abuseLike`、`signals`（逐条加分项：`code` / `label` / `delta` / `source` / `detail`）与 `formulaVersion`。`/intel` 的 `privacy` 字段与它结构一致，两者由同一套规则产出。
 
@@ -416,7 +416,7 @@ The lookup API returns the queried IP, IP version, and a `results` array. Each i
 | `data` | Matched location, network, ASN, or coordinate data. |
 | `error` | Error message when a lookup module cannot return data. |
 
-The response also carries a `timezone` field (`{"id": "Asia/Shanghai", "source": "ip-location-db", "country": "CN"}`, or `null` when undetermined). By default a city-level dataset is added when present (preferring `dbip-city-lite`).
+The response also carries a `timezone` field and a `consensus` object: per-source country/city votes, no city assertion on ties, coordinate spread in km, a 0–1 confidence, and an agreement note. By default a city-level dataset is added when present (preferring `dbip-city-lite`).
 
 Besides `results`, the response carries a `risk` field: the IP type and risk assessment with `ipType`, `score`, `level` (`low` / `medium` / `high`), `summary`, `tags`, `proxyLike`, `serverLike`, `abuseLike`, `signals` (each contribution: `code` / `label` / `delta` / `source` / `detail`), and `formulaVersion`. The `privacy` field of `/intel` has the same shape and is produced by the same rules.
 

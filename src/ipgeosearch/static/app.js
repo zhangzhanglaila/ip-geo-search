@@ -41,6 +41,7 @@ const riskTags = document.querySelector("#riskTags");
 const analysisBody = document.querySelector("#analysisBody");
 const mapNote = document.querySelector("#mapNote");
 const timezoneResults = document.querySelector("#timezoneResults");
+const consensusResults = document.querySelector("#consensusResults");
 
 const HISTORY_KEY = "ipgeosearch.history";
 const THEME_KEY = "ipgeosearch.theme";
@@ -628,6 +629,7 @@ function render(payload, data) {
   renderDns(data.dns);
   renderIntel(data);
   renderTimezone(data);
+  renderConsensus(data);
 
   if (data.position) {
     updateMap(data.position.lat, data.position.lon, mapPopupHtml(data), mapMarkerLabel(data));
@@ -647,6 +649,7 @@ function renderError(error) {
   renderDns(null);
   renderIntel(null);
   renderTimezone(null);
+  renderConsensus(null);
   mapNote.textContent = error.message;
 }
 
@@ -1036,25 +1039,31 @@ function normalize(payload) {
   const coordinates = findCoordinates(precisionResult?.data?.record);
   const chinaCoordinate = countryCode === "CN" ? findChinaCoordinate(city, province) : null;
   const centroid = countryCode ? COUNTRY_CENTROIDS[countryCode] : null;
+  const consensus = payload.consensus || null;
+  const consensusCity = consensus?.city || "";
+  const resolvedCountryCode = consensus?.country || countryCode;
   // china-coordinates.json 本身就是 GCJ-02，GeoIP2 的经纬度需要先转换。
   const position = coordinates
     ? wgs84ToGcj02(coordinates.lat, coordinates.lon)
     : chinaCoordinate || centroid || null;
   const location = [country, province, city].filter(Boolean).join("/");
+  const displayLocation = consensusCity
+    ? [country, province, consensusCity].filter(Boolean).join("/")
+    : location;
   const carrier = isp || network.name;
-  const locationDetail = [location, carrier].filter(Boolean).join("/");
+  const locationDetail = [displayLocation, carrier].filter(Boolean).join("/");
   // 类型与风险评分由后端统一给出（见 scoring.py），前端不再自行判断。
   const risk = payload.risk || {};
   const timezone = payload.timezone || null;
 
   return {
     ip: payload.ip,
-    location,
+    location: displayLocation,
     locationDetail,
     isp,
     asn: network.asn,
     networkName: network.name,
-    countryCode,
+    countryCode: resolvedCountryCode,
     countryName: centroid?.label || country,
     ipType: risk.ipType || (network.asn ? "商业 IP" : "未知"),
     riskScore: Number.isFinite(risk.score) ? risk.score : 0,
@@ -1067,10 +1076,11 @@ function normalize(payload) {
     isProxyLike: Boolean(risk.proxyLike),
     isAbuseLike: Boolean(risk.abuseLike),
     timezone,
+    consensus,
     position,
     coords: position ? `${position.lon.toFixed(6)}, ${position.lat.toFixed(6)}` : "",
     mapLabel: position
-      ? `${locationDetail || countryCode || "IP"} - ${coordinates ? "精确坐标" : chinaCoordinate ? "城市级坐标" : "国家级坐标"}`
+      ? `${locationDetail || countryCode || "IP"} - ${coordinates ? "精确坐标" : chinaCoordinate ? "城市级坐标" : "国家级坐标"}${consensus?.coordinateSpreadKm ? ` · 多源相差约 ${Math.round(consensus.coordinateSpreadKm)} km` : ""}`
       : "无坐标"
   };
 }
@@ -1269,6 +1279,40 @@ function renderTimezone(data = null) {
     </div>
     <div class="tz-verdict ${verdictClass}">${escapeHtml(verdictText)}</div>
     <div class="tz-source">时区来源：${escapeHtml(sourceLabel)}</div>
+  `;
+}
+
+function renderConsensus(data = null) {
+  if (!consensusResults) return;
+  const consensus = data?.consensus;
+  if (!consensus) {
+    consensusResults.innerHTML = `<div class="consensus-empty">${data ? "没有可汇总的数据源结果。" : "查询后对比各数据源对国家、城市与坐标的判断。"}</div>`;
+    return;
+  }
+  const sources = Array.isArray(consensus.sources) ? consensus.sources : [];
+  const candidates = Array.isArray(consensus.cityCandidates) ? consensus.cityCandidates : [];
+  const confidence = Number.isFinite(consensus.confidence) ? Math.round(consensus.confidence * 100) : 0;
+  const rows = sources.map((entry) => `
+    <tr>
+      <td>${escapeHtml(entry.source)}</td>
+      <td>${escapeHtml(entry.country || "-")}</td>
+      <td>${escapeHtml(entry.city || "-")}</td>
+      <td>${entry.lat !== null && entry.lat !== undefined ? `${Number(entry.lat).toFixed(2)}, ${Number(entry.lon).toFixed(2)}` : "-"}</td>
+    </tr>
+  `).join("");
+  consensusResults.innerHTML = `
+    <div class="consensus-summary">
+      <span class="consensus-badge ${confidence >= 80 ? "ok" : confidence >= 50 ? "warn" : "low"}">置信度 ${confidence}%</span>
+      <strong>${escapeHtml(consensus.agreement || "-")}</strong>
+    </div>
+    ${candidates.length > 1 ? `<div class="consensus-candidates">城市候选：${candidates.map((item) => `${escapeHtml(item.city)}（${escapeHtml(item.source)}）`).join(" / ")}</div>` : ""}
+    ${consensus.coordinateSpreadKm ? `<div class="consensus-spread">坐标离散度：约 ${Math.round(consensus.coordinateSpreadKm)} 公里</div>` : ""}
+    ${rows ? `
+      <table class="consensus-table">
+        <thead><tr><th>数据源</th><th>国家</th><th>城市</th><th>坐标</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    ` : ""}
   `;
 }
 
