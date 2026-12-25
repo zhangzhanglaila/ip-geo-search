@@ -659,13 +659,15 @@ function render(payload, data) {
   ipv4Label.textContent = "查询 IPv4 地址";
   ipv6Label.textContent = "查询 IPv6 地址";
   ipv4Value.textContent = payload.ip_version === 4 ? payload.ip : "-";
-  ipv6Value.textContent = payload.ip_version === 6 ? payload.ip : "未检测到 IPv6";
+  ipv6Value.textContent = payload.ip_version === 6 ? payload.ip : "未查询（本次为 IPv4）";
   basicIp.textContent = data.resolvedFromDomain ? `${data.input} -> ${payload.ip}` : payload.ip;
   basicLocation.textContent = data.locationDetail || data.location || "-";
   basicAsn.textContent = data.asn ? `ASN${data.asn}` : "-";
   basicIsp.textContent = data.isp || data.networkName || "-";
   basicIpType.textContent = data.ipType || "-";
   basicCoords.textContent = data.position ? `${data.position.lon.toFixed(6)}, ${data.position.lat.toFixed(6)}` : "-";
+  const specialNote = specialAddressNote(payload.ip);
+  if (specialNote) basicLocation.textContent = `${basicLocation.textContent === "-" ? "" : `${basicLocation.textContent} · `}${specialNote}`;
   renderRisk(data);
   renderAnalysis(data);
   renderDns(data.dns);
@@ -679,6 +681,24 @@ function render(payload, data) {
   } else {
     mapNote.textContent = "未找到可用于地图定位的坐标。";
   }
+}
+
+function specialAddressNote(ip) {
+  const value = String(ip || "");
+  const privateV4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.|0\.)/;
+  if (value.includes(":")) {
+    const lower = value.toLowerCase();
+    if (lower === "::1") return "环回地址，仅在本机有效，公网上不可查询";
+    if (lower.startsWith("fe80:")) return "链路本地地址，仅在同一局域网段内有效";
+    if (lower.startsWith("fc") || lower.startsWith("fd")) return "唯一本地地址，仅在私有网络内有效";
+    return "";
+  }
+  if (privateV4.test(value)) {
+    if (value.startsWith("127.")) return "环回地址，仅在本机有效，公网上不可查询";
+    if (value.startsWith("169.254.")) return "链路本地地址，通常表示未获取到 DHCP 地址";
+    return "私有地址，仅在家庭/内网有效，公网上不可查询";
+  }
+  return "";
 }
 
 function renderError(error) {
@@ -882,7 +902,8 @@ function renderIntel(data) {
     intelCard("DNSBL 黑名单", [
       ["检测状态", dnsbl.checked ? "已检测" : dnsbl.reason || "未检测"],
       ["命中数量", String(dnsblMatches.filter((item) => item.status !== "reference").length)],
-      ["命中来源", dnsblMatches.filter((item) => item.status !== "reference").map((item) => item.zone).join("、") || "-"]
+      ["命中来源", dnsblMatches.filter((item) => item.status !== "reference").map((item) => item.zone).join("、") || "-"],
+      ...(dnsbl.checked ? [] : [["说明", "IPv6 地址或非公网地址不参与 DNSBL 检测"]])
     ]),
     dnsblRows.length ? `
       <article class="intel-card dnsbl-table-card">
