@@ -19,12 +19,13 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import scoring
+from . import dnsleak, reputation, scoring
 from .dns import dnsbl_lookup, resolve_records, reverse_lookup
 from .probe import probe_target
 from .rdap import lookup as rdap_lookup
@@ -34,6 +35,7 @@ from .tor import lookup as tor_lookup
 
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
 REQUEST_TIMEOUT_SECONDS = 15.0
+MAX_JSON_BODY_BYTES = 64 * 1024
 ACCESS_LOG_ENV = "IPGEOSEARCH_ACCESS_LOG"
 
 # 未启用 API Key 时这些路径无需鉴权；/auth-config 需要保持可访问，
@@ -134,6 +136,7 @@ class LookupHandler(BaseHTTPRequestHandler):
         "/intel": "_send_intel",
         "/probe": "_send_probe",
         "/whoami": "_send_whoami",
+        "/dnsleak": "_send_dnsleak",
     }
 
     # --- 路由 ---------------------------------------------------------------
@@ -349,13 +352,22 @@ class LookupHandler(BaseHTTPRequestHandler):
     @ip_endpoint
     def _send_intel(self, ip: Any, query: Query) -> None:
         address = str(ip)
-        reverse_payload = reverse_lookup(address)
-        dnsbl_payload = dnsbl_lookup(ip)
-        tor_payload = tor_lookup(ip)
-        try:
-            lookup_payload = self.service.lookup(address, **self._lookup_options(query))
-        except Exception as exc:
-            lookup_payload = {"ip": address, "results": [], "error": str(exc)}
+
+        # reverse DNS / DNSBL / Tor / 本地查询 / 外部情报互不依赖，并行执行。
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            reverse_future = pool.submit(reverse_lookup, address)
+            dnsbl_future = pool.submit(dnsbl_lookup, ip)
+            tor_future = pool.submit(tor_lookup, ip)
+            lookup_future = pool.submit(self.service.lookup, address, **self._lookup_options(query))
+            external_future = pool.submit(reputation.external_intel, address)
+            reverse_payload = reverse_future.result()
+            dnsbl_payload = dnsbl_future.result()
+            tor_payload = tor_future.result()
+            try:
+                lookup_payload = lookup_future.result()
+            except Exception as exc:
+                lookup_payload = {"ip": address, "results": [], "error": str(exc)}
+            external = external_future.result()
 
         dnsbl_matches = dnsbl_payload.get("matches")
         zones = [
@@ -372,6 +384,15 @@ class LookupHandler(BaseHTTPRequestHandler):
             dnsbl_zones=zones,
             tor_exit=tor_exit if isinstance(tor_exit, bool) else None,
         )
+        # 综合信誉只算 IP 侧；浏览器侧由前端带上检测上下文后再调用 /reputation。
+        ip_reputation = reputation.evaluate(
+            address,
+            lookup_payload,
+            dnsbl_payload,
+            tor_payload,
+            external,
+            context=None,
+        )
         self._send_json(
             {
                 "ip": address,
@@ -380,8 +401,72 @@ class LookupHandler(BaseHTTPRequestHandler):
                 "dnsbl": dnsbl_payload,
                 "tor": tor_payload,
                 "privacy": privacy,
+                "external": external,
+                "reputation": ip_reputation,
             }
         )
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path != "/reputation":
+            self._send_json({"error": "not found"}, status=404)
+            return
+        query = parse_qs(parsed.query)
+        if self._requires_auth(parsed.path) and not self._is_authorized(query):
+            self._send_json({"error": "unauthorized"}, status=401)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_JSON_BODY_BYTES:
+            self._send_json({"error": "invalid request body"}, status=400)
+            return
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8", errors="replace"))
+        except ValueError:
+            self._send_json({"error": "invalid JSON body"}, status=400)
+            return
+        if not isinstance(body, dict):
+            self._send_json({"error": "JSON body must be an object"}, status=400)
+            return
+        raw_ip = self.headers.get("X-IP") or body.get("ip") or query.get("ip", [""])[0]
+        try:
+            parsed_ip = parse_ip(str(raw_ip))
+        except ValueError:
+            self._send_json({"error": "missing or invalid ip"}, status=400)
+            return
+        address = str(parsed_ip)
+        context = body.get("context") if isinstance(body.get("context"), dict) else {}
+        try:
+            lookup_payload = self.service.lookup(address, **self._lookup_options(query))
+        except Exception as exc:
+            lookup_payload = {"ip": address, "results": [], "error": str(exc)}
+        dnsbl_payload = dnsbl_lookup(parsed_ip)
+        tor_payload = tor_lookup(parsed_ip)
+        external = reputation.external_intel(address)
+        payload = reputation.evaluate(address, lookup_payload, dnsbl_payload, tor_payload, external, context=context)
+        self._send_json(payload)
+
+    def _send_dnsleak(self, query: Query) -> None:
+        ip = query.get("ip", [""])[0]
+        asn = query.get("asn", [""])[0]
+        org = query.get("org", [""])[0]
+        if ip:
+            try:
+                parsed_ip = parse_ip(ip)
+            except ValueError:
+                self._send_json({"error": "invalid ip"}, status=400)
+                return
+            if not asn and not org:
+                try:
+                    lookup_payload = self.service.lookup(str(parsed_ip))
+                    ip_asn, ip_org = scoring.extract_asn(lookup_payload)
+                    asn = f"AS{ip_asn}" if ip_asn else ""
+                    org = ip_org or ""
+                except Exception:
+                    pass
+        self._send_json(dnsleak.lookup(ip_asn=asn, ip_org=org))
 
     def _send_probe(self, query: Query) -> None:
         target = query.get("target", [""])[0].strip()

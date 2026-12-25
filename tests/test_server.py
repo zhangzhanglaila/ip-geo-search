@@ -70,6 +70,16 @@ def base_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         "tor_lookup",
         lambda ip: {"ip": str(ip), "checked": True, "isTorExit": False},
     )
+    monkeypatch.setattr(
+        http_app.reputation,
+        "external_intel",
+        lambda ip: {"ip": str(ip), "available": False, "sources": [], "errors": {"test": "stubbed"}},
+    )
+    monkeypatch.setattr(
+        http_app.dnsleak,
+        "lookup",
+        lambda **kwargs: {"checked": False, "error": "stubbed", "resolvers": [], "leaked": None},
+    )
     monkeypatch.delenv("IPGEOSEARCH_API_KEY", raising=False)
     monkeypatch.delenv("IPGEOSEARCH_TMAP_KEY", raising=False)
 
@@ -323,6 +333,7 @@ def test_route_table_covers_every_documented_endpoint():
         "/intel",
         "/probe",
         "/whoami",
+        "/dnsleak",
     }
     for handler_name in server_module.LookupHandler.ROUTES.values():
         assert callable(getattr(server_module.LookupHandler, handler_name))
@@ -354,3 +365,77 @@ def test_whoami_trusts_forwarded_header_only_when_enabled(base_url: str, monkeyp
         payload = json.loads(response.read().decode("utf-8"))
     assert payload["ip"] == "8.8.8.8"
     assert payload["source"] == "forwarded"
+
+
+def test_reputation_post_combines_ip_and_browser(base_url: str):
+    body = json.dumps(
+        {
+            "ip": "8.8.8.8",
+            "context": {
+                "deviceTimezone": "Asia/Shanghai",
+                "deviceOffsetMinutes": 480,
+                "ipTimezone": "Asia/Shanghai",
+                "ipOffsetMinutes": 480,
+                "languages": ["zh-CN"],
+                "webRtc": {"checked": True, "leaked": False, "leakedAddresses": []},
+                "dnsLeak": {"checked": True, "leaked": True},
+                "fingerprint": {"bits": 52, "canvasReadable": True, "fontCount": 20, "uaConsistent": True},
+            },
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(f"{base_url}/reputation", data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    assert payload["partial"] is False
+    assert payload["ipReputation"]["score"] <= 100
+    # 测试桩把 IP 定位到美国，zh-CN 语言因此也会被扣 8 分
+    assert payload["browserReputation"]["score"] == 100 - 25 - 15 - 8 - 8
+    codes = {finding["code"] for finding in payload["findings"]}
+    assert {"dns_leak", "fingerprint_uniqueness", "canvas_fonts", "language"} <= codes
+    assert payload["issueCount"] == len(payload["findings"])
+
+
+def test_reputation_post_requires_json_and_ip(base_url: str):
+    request = urllib.request.Request(
+        f"{base_url}/reputation", data=b"not-json", headers={"Content-Type": "application/json"}
+    )
+    try:
+        urllib.request.urlopen(request, timeout=10)
+        raise AssertionError("应返回 400")
+    except urllib.error.HTTPError as error:
+        assert error.code == 400
+
+    request = urllib.request.Request(
+        f"{base_url}/reputation", data=b'{"context":{}}', headers={"Content-Type": "application/json"}
+    )
+    try:
+        urllib.request.urlopen(request, timeout=10)
+        raise AssertionError("应返回 400")
+    except urllib.error.HTTPError as error:
+        assert error.code == 400
+
+
+def test_reputation_post_requires_api_key_when_enabled(base_url: str, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("IPGEOSEARCH_API_KEY", "secret")
+    request = urllib.request.Request(
+        f"{base_url}/reputation",
+        data=b'{"ip":"8.8.8.8"}',
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        urllib.request.urlopen(request, timeout=10)
+        raise AssertionError("应返回 401")
+    except urllib.error.HTTPError as error:
+        assert error.code == 401
+
+
+def test_dnsleak_endpoint_delegates_to_stub(base_url: str):
+    status, payload = get_json(f"{base_url}/dnsleak?ip=8.8.8.8")
+    assert status == 200
+    assert payload["checked"] is False
+    assert payload["error"] == "stubbed"
+
+
+def test_dnsleak_endpoint_rejects_bad_ip(base_url: str):
+    status, payload = get_json(f"{base_url}/dnsleak?ip=bad")
+    assert status == 400

@@ -22,7 +22,10 @@ ip-geo-search 是一个本地运行的 IP 与域名地理位置查询工具，�
 
 | 分类 | 能力 |
 | --- | --- |
-| 查询 | 默认单个 IP 或域名查询，可切换为批量模式查询多个目标。 |
+| 查询 | 每次打开/刷新自动检测当前公网 IP（IPv4 + IPv6 双栈回显，并经服务端 `/whoami` 补充），也可手动查询任意 IP 或域名，支持批量模式。 |
+| 信誉评分 | 综合评分 = IP 信誉 60% + 浏览器信誉 40%，0–100 分并给出评级（良好/一般/较差/高风险）；逐条列出扣分项（代理/VPN/Tor/托管、黑名单、滥用举报、DNS 泄露、WebRTC 泄露、时区/语言不一致、指纹唯一性、Canvas 与字体、UA 一致性）及修复建议。 |
+| 泄露检测 | 浏览器侧执行 DNS 泄露（bash.ws 公开测试协议）、WebRTC ICE 候选泄露与组合指纹（约 52 比特熵估算）；服务端提供 `GET /dnsleak` 兜底。 |
+| 检测进度 | 页面顶部实时展示每一步检测的状态、耗时与结果摘要（IP 检测 / 情报查询 / WebRTC / DNS 泄露 / 指纹 / 评分汇总）。 |
 | 解析 | 查询前先做域名到 IP 解析，批量域名会展开为多条结果。 |
 | DNS | 支持 A、AAAA、CNAME、MX、NS 记录查询与反向 DNS 查询。 |
 | 归属 | 通过 RDAP / WHOIS 汇总公网 IP 归属与分配信息，含 CIDR 前缀与滥用投诉邮箱。 |
@@ -104,6 +107,8 @@ python lookup.py 8.8.8.8 --source geoip2 --json
 | `/rdap?ip=8.8.8.8` | RDAP / WHOIS 汇总。 |
 | `/probe?target=github.com` | TCP 连通探测。 |
 | `/whoami` | 返回服务端看到的访问者地址（可选 `IPGEOSEARCH_PUBLIC_IP_URL` 获取公网 IP）。 |
+| `/reputation` | `POST`，请求体含 `ip` 与浏览器检测上下文 `context`，返回 IP 信誉、浏览器信誉与综合评分（含扣分项与修复建议）。 |
+| `/dnsleak?ip=8.8.8.8` | 服务端执行一次 DNS 泄露检测（bash.ws 协议）。 |
 | `/datasets` | 列出可用数据集。 |
 | `/health` | 健康检查。 |
 
@@ -167,6 +172,7 @@ docker run --rm -p 8787:8787 -e IPGEOSEARCH_API_KEY=change-me \
 | `IPGEOSEARCH_TOR_EXIT_LIST` | 可选，本地 Tor 出口 IP 列表文件；设置后不发起网络下载。 |
 | `IPGEOSEARCH_PUBLIC_IP_URL` | 可选，公网 IP 回显地址（如 `https://api.ipify.org`），供 `/whoami` 获取真实公网 IP。 |
 | `IPGEOSEARCH_TRUST_PROXY` | 可选，设为 `1` 时 `/whoami` 信任 `X-Forwarded-For`（仅限可信反向代理后使用）。 |
+| `IPGEOSEARCH_EXTERNAL_INTEL` | 可选，设为 `0` 关闭 ipquery.io / proxycheck.io 外部信誉情报（关闭后相关检查标记为“未知”）。 |
 
 旧变量名（`IP_UNIFIED_WORKSPACE`、`IP2REGION_ROOT`、`IP_LOCATION_DB_ROOT`、`GEOIP2_PYTHON_ROOT`、`GEOIP2_MMDB`）仍然兼容，但建议改用上表的新名字。
 
@@ -244,7 +250,10 @@ ip-geo-search is a locally-run IP and domain geolocation search tool with a play
 
 | Area | Capability |
 | --- | --- |
-| Lookup | Single IP or domain lookup by default; switchable batch mode for multiple targets. |
+| Lookup | On every open/refresh the page detects the visitor's current public IP (dual-stack IPv4 + IPv6 echo, plus server-side `/whoami`), and still supports manual lookup of any IP or domain and batch mode. |
+| Reputation | Composite score = 60% IP reputation + 40% browser reputation on a 0–100 scale with grades (good/fair/poor/high); lists every deduction (proxy/VPN/Tor/hosting, blacklists, abuse reports, DNS leak, WebRTC leak, timezone/language mismatch, fingerprint uniqueness, Canvas & fonts, UA consistency) with fix hints. |
+| Leak tests | Browser-side DNS leak test (bash.ws public protocol), WebRTC ICE candidate leak check, and a composite browser fingerprint (~52 bits entropy estimate); server-side `GET /dnsleak` as fallback. |
+| Progress | A live checklist shows per-step status, duration and result summary (IP detection / intel / WebRTC / DNS leak / fingerprint / score). |
 | Resolution | Domain-to-IP resolution before geolocation; batch domains expand resolved addresses into result rows. |
 | DNS | A / AAAA / CNAME / MX / NS record lookup and reverse DNS lookup. |
 | Ownership | RDAP / WHOIS summary for public IP ownership and allocation data, including CIDR prefix and abuse email. |
@@ -326,6 +335,8 @@ All endpoints are served by `python api.py`. Base URL: `http://127.0.0.1:8787`.
 | `/rdap?ip=8.8.8.8` | RDAP / WHOIS summary. |
 | `/probe?target=github.com` | TCP connectivity probe. |
 | `/whoami` | Address the server sees for the visitor (optional `IPGEOSEARCH_PUBLIC_IP_URL` for the public IP). |
+| `/reputation` | `POST` with `ip` and browser detection `context`; returns IP reputation, browser reputation and the composite score with deductions and fix hints. |
+| `/dnsleak?ip=8.8.8.8` | Server-side DNS leak test (bash.ws protocol). |
 | `/datasets` | List available datasets. |
 | `/health` | Health check. |
 
@@ -389,6 +400,7 @@ Mounting only the sources you need is supported: an unmounted source reports an 
 | `IPGEOSEARCH_TOR_EXIT_LIST` | Optional local Tor exit IP list file; when set, no network download is attempted. |
 | `IPGEOSEARCH_PUBLIC_IP_URL` | Optional public IP echo URL (e.g. `https://api.ipify.org`) used by `/whoami` to obtain the real public IP. |
 | `IPGEOSEARCH_TRUST_PROXY` | Optional; set to `1` to make `/whoami` trust `X-Forwarded-For` (only behind a trusted reverse proxy). |
+| `IPGEOSEARCH_EXTERNAL_INTEL` | Optional; set to `0` to disable the ipquery.io / proxycheck.io external reputation sources (checks become "unknown"). |
 
 The previous names (`IP_UNIFIED_WORKSPACE`, `IP2REGION_ROOT`, `IP_LOCATION_DB_ROOT`, `GEOIP2_PYTHON_ROOT`, `GEOIP2_MMDB`) still work, but the new names above are preferred.
 

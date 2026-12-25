@@ -60,6 +60,12 @@ const rangeResult = document.querySelector("#rangeResult");
 const macInput = document.querySelector("#macInput");
 const macButton = document.querySelector("#macButton");
 const macResult = document.querySelector("#macResult");
+const progressPanel = document.querySelector("#progressPanel");
+const progressBadge = document.querySelector("#progressBadge");
+const progressList = document.querySelector("#progressList");
+const reputationBody = document.querySelector("#reputationBody");
+const rerunCheckButton = document.querySelector("#rerunCheckButton");
+const dnsleakResults = document.querySelector("#dnsleakResults");
 
 const HISTORY_KEY = "ipgeosearch.history";
 const THEME_KEY = "ipgeosearch.theme";
@@ -82,6 +88,39 @@ const MAP_HEAT_GRADIENT = {
   0.45: "#ffd95a",
   0.7: "#ff7ab6",
   1: "#ff4f5e"
+};
+
+// 浏览器侧公网 IP 回显服务（均支持 CORS）：优先用带风险字段的 ipquery.io。
+const IP_ECHO_SERVICES = {
+  4: [
+    { url: "https://api.ipquery.io/?format=json", parse: (data) => data.ip },
+    { url: "https://ipinfo.io/json", parse: (data) => data.ip },
+    { url: "https://api64.ipify.org?format=json", parse: (data) => data.ip },
+    { url: "https://v4.ident.me/", parse: (text) => text },
+    { url: "https://ipv4.icanhazip.com/", parse: (text) => text }
+  ],
+  6: [
+    { url: "https://v6.ident.me/", parse: (text) => text },
+    { url: "https://ipv6.icanhazip.com/", parse: (text) => text },
+    { url: "https://api6.ipify.org/?format=json", parse: (data) => data.ip }
+  ]
+};
+
+const PROGRESS_LABELS = {
+  ip: "检测当前公网 IP（IPv4 / IPv6）",
+  intel: "查询 IP 归属、网络情报与风险",
+  webrtc: "检测 WebRTC 候选地址",
+  dnsleak: "检测 DNS 泄露",
+  fingerprint: "计算浏览器指纹",
+  score: "汇总 IP 信誉与浏览器信誉"
+};
+
+const PROGRESS_BADGE = {
+  pending: "等待中",
+  running: "检测中",
+  done: "完成",
+  warn: "发现问题",
+  error: "失败"
 };
 const limitBatchRequest = createLimiter(BATCH_CONCURRENCY);
 
@@ -124,7 +163,16 @@ const state = {
   lastBatchRows: [],
   renderedBatchRows: [],
   lastDns: null,
-  lastIntelText: ""
+  lastIntelText: "",
+  selfCheckId: 0,
+  selfIp: "",
+  selfAddresses: null,
+  lastReputation: null,
+  lastLookupData: null,
+  webRtcResult: null,
+  dnsLeakResult: null,
+  fingerprintResult: null,
+  progress: null
 };
 
 state.chinaCoordinatesReady = loadChinaCoordinates();
@@ -161,7 +209,8 @@ form.addEventListener("submit", async (event) => {
 
   const requestMode = state.mode;
   const shouldScrollResult = !state.autoQuery;
-  form.querySelector("button").disabled = true;
+  const submitButton = form.querySelector('button[type="submit"]');
+  if (submitButton) submitButton.disabled = true;
   mapNote.textContent = "正在查询 IP 信息...";
   try {
     const { payload, data } = await lookupTarget(ip);
@@ -175,7 +224,7 @@ form.addEventListener("submit", async (event) => {
     renderError(error);
     if (shouldScrollResult) scrollResultIntoView();
   } finally {
-    form.querySelector("button").disabled = false;
+    if (submitButton) submitButton.disabled = false;
   }
 });
 
@@ -193,29 +242,8 @@ copyBrowserButton?.addEventListener("click", async () => {
 subnetButton?.addEventListener("click", calcSubnet);
 rangeButton?.addEventListener("click", calcRange);
 macButton?.addEventListener("click", lookupMac);
-
-myIpButton?.addEventListener("click", async () => {
-  myIpButton.disabled = true;
-  whoamiNote.textContent = "正在检测访问者地址...";
-  try {
-    const response = await apiFetch("/whoami");
-    const payload = await response.json();
-    if (!response.ok && !payload.ip) throw new Error(payload.error || "检测失败");
-    if (payload.ip) {
-      ipInput.value = payload.ip;
-      const sourceLabel = { socket: "本机直连", forwarded: "代理转发", "public-echo": "公网回显" }[payload.source] || payload.source;
-      whoamiNote.textContent = payload.note
-        ? `检测到 ${payload.ip}（${sourceLabel}）：${payload.note}`
-        : `检测到访问者地址 ${payload.ip}（${sourceLabel}），已填入输入框。`;
-    } else {
-      whoamiNote.textContent = payload.error || "未能检测到访问者地址。";
-    }
-  } catch (error) {
-    whoamiNote.textContent = `检测失败：${error.message}`;
-  } finally {
-    myIpButton.disabled = false;
-  }
-});
+myIpButton?.addEventListener("click", () => runSelfCheck());
+rerunCheckButton?.addEventListener("click", () => runSelfCheck());
 
 batchFilter.addEventListener("change", () => {
   renderCurrentBatchView();
@@ -326,9 +354,7 @@ batchResults.addEventListener("click", (event) => {
 
 window.addEventListener("load", () => {
   setMode("single");
-  state.autoQuery = true;
-  form.requestSubmit();
-  state.autoQuery = false;
+  runSelfCheck();
 });
 
 function setMode(mode) {
@@ -669,10 +695,6 @@ function fitMapToPositions(positions) {
 }
 
 function render(payload, data) {
-  ipv4Label.textContent = "查询 IPv4 地址";
-  ipv6Label.textContent = "查询 IPv6 地址";
-  ipv4Value.textContent = payload.ip_version === 4 ? payload.ip : "-";
-  ipv6Value.textContent = payload.ip_version === 6 ? payload.ip : "未查询（本次为 IPv4）";
   basicIp.textContent = data.resolvedFromDomain ? `${data.input} -> ${payload.ip}` : payload.ip;
   basicLocation.textContent = data.locationDetail || data.location || "-";
   basicAsn.textContent = data.asn ? `ASN${data.asn}` : "-";
@@ -687,6 +709,9 @@ function render(payload, data) {
   renderIntel(data);
   renderTimezone(data);
   renderConsensus(data);
+  const panels = ["resultPanel", "mapPanel", "intelPanel", "analysisPanel", "timezonePanel", "consensusPanel"];
+  if (data.dns) panels.push("dnsPanel");
+  showPanels(panels);
 
   if (data.position) {
     updateMap(data.position.lat, data.position.lon, mapPopupHtml(data), mapMarkerLabel(data));
@@ -712,6 +737,849 @@ function specialAddressNote(ip) {
     return "私有地址，仅在家庭/内网有效，公网上不可查询";
   }
   return "";
+}
+
+// ---- 进度面板 -------------------------------------------------------------
+
+function setProgress(tasks) {
+  state.progress = tasks;
+  if (!progressList) return;
+  progressList.innerHTML = tasks.map((task) => {
+    const status = task.status || "pending";
+    const badge = PROGRESS_BADGE[status] || status;
+    const detail = task.detail ? `<small>${escapeHtml(task.detail)}</small>` : "";
+    return `
+      <li class="progress-item ${escapeHtml(status)}">
+        <span class="progress-icon" aria-hidden="true">${status === "running" ? "<span class=\"spinner\"></span>" : status === "done" ? "✓" : status === "warn" ? "!" : status === "error" ? "×" : "·"}</span>
+        <div class="progress-text">
+          <strong>${escapeHtml(task.label)}</strong>
+          ${detail}
+        </div>
+        <span class="progress-state">${escapeHtml(badge)}</span>
+      </li>
+    `;
+  }).join("");
+  const done = tasks.filter((task) => ["done", "warn", "error"].includes(task.status)).length;
+  const running = tasks.some((task) => task.status === "running");
+  if (progressBadge) {
+    progressBadge.textContent = running ? `${done}/${tasks.length} 进行中` : `${done}/${tasks.length} 完成`;
+    progressBadge.classList.toggle("running", running);
+  }
+}
+
+function markProgress(id, status, detail = "") {
+  if (!state.progress) return;
+  const task = state.progress.find((item) => item.id === id);
+  if (!task) return;
+  task.status = status;
+  if (detail !== undefined) task.detail = detail;
+  setProgress(state.progress.map((item) => ({ ...item })));
+}
+
+function initialProgress() {
+  return Object.entries(PROGRESS_LABELS).map(([id, label]) => ({ id, label, status: "pending", detail: "" }));
+}
+
+function showPanels(ids) {
+  ids.forEach((id) => document.getElementById(id)?.classList.remove("is-hidden"));
+}
+
+// ---- 访问者地址与综合自检 ----------------------------------------------------
+
+async function fetchEchoIp(version) {
+  for (const service of IP_ECHO_SERVICES[version]) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(service.url, { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) continue;
+      const text = await response.text();
+      let data = text;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        // 纯文本响应（ident.me / icanhazip）
+      }
+      const ip = String(service.parse(data) || "").trim();
+      if (ip && isIpAddress(ip)) return { ip, service: service.url };
+    } catch {
+      // 换下一个回显服务
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+async function whoamiIp() {
+  try {
+    const response = await apiFetch("/whoami");
+    const payload = await response.json();
+    if (response.ok && payload.global && payload.ip) {
+      return { ip: payload.ip, source: payload.source };
+    }
+  } catch {
+    // 回退到浏览器侧回显
+  }
+  return null;
+}
+
+function mergeAddresses(targets, extra) {
+  for (const ip of extra) {
+    if (ip && isIpAddress(ip) && !targets.includes(ip)) targets.push(ip);
+  }
+}
+
+function chooseSelfIp(addresses) {
+  const v4 = addresses.filter((ip) => !ip.includes(":"));
+  return v4[0] || addresses[0] || "";
+}
+
+function renderSelfCards(addresses) {
+  const v4 = addresses.find((ip) => !ip.includes(":"));
+  const v6 = addresses.find((ip) => ip.includes(":"));
+  if (ipv4Value) ipv4Value.textContent = v4 || "未检测到 IPv4";
+  if (ipv6Value) ipv6Value.textContent = v6 || "未检测到 IPv6";
+}
+
+async function detectCurrentAddresses() {
+  const found = [];
+  const sources = [];
+  const [serverV4, v4, v6] = await Promise.all([whoamiIp(), fetchEchoIp(4), fetchEchoIp(6)]);
+  if (serverV4) {
+    mergeAddresses(found, [serverV4.ip]);
+    sources.push(serverV4.ip);
+  }
+  if (v4) {
+    mergeAddresses(found, [v4.ip]);
+    if (!sources.includes(v4.ip)) sources.push(v4.ip);
+  }
+  if (v6) mergeAddresses(found, [v6.ip]);
+  return { addresses: found, ipv4: v4?.ip || "", ipv6: v6?.ip || "", serverIp: serverV4?.ip || "" };
+}
+
+function selfIpChanged(addresses) {
+  const ip = chooseSelfIp(addresses);
+  const key = addresses.join(",");
+  if (state.selfAddresses === key) return false;
+  state.selfAddresses = key;
+  state.selfIp = ip;
+  return true;
+}
+
+async function runSelfCheck({ force = false } = {}) {
+  const checkId = ++state.selfCheckId;
+  setProgress(initialProgress());
+  whoamiNote.textContent = "正在检测当前公网 IP…";
+  markProgress("ip", "running");
+
+  const detected = await detectCurrentAddresses();
+  if (checkId !== state.selfCheckId) return;
+  const addresses = detected.addresses;
+  if (!addresses.length) {
+    markProgress("ip", "error", "所有回显服务均不可用");
+    whoamiNote.textContent = "未能检测到公网 IP：公网回显服务不可用，请检查网络后点击“我的 IP”重试。";
+    renderSelfCards([]);
+    // 没有可用公网 IP 时退回服务端 /whoami（可能是内网地址）
+    try {
+      const response = await apiFetch("/whoami");
+      const payload = await response.json();
+      if (payload.ip) {
+        addresses.push(payload.ip);
+        state.selfAddresses = addresses.join(",");
+        state.selfIp = chooseSelfIp(addresses);
+        renderSelfCards(addresses);
+        markProgress("ip", "warn", `仅检测到 ${payload.ip}（${payload.note || payload.source}）`);
+      }
+    } catch {
+      // ignore
+    }
+  } else {
+    const changed = selfIpChanged(addresses);
+    renderSelfCards(addresses);
+    markProgress(
+      "ip",
+      "done",
+      `${addresses.join(" / ")}${changed && state.lastReputation ? " · 已切换" : ""}`
+    );
+  }
+  const ip = state.selfIp;
+  if (!ip) {
+    markProgress("intel", "error", "没有可查询的 IP");
+    markProgress("score", "error", "没有可查询的 IP");
+    rerunBrowserChecks(checkId, addresses, null);
+    return;
+  }
+
+  // 与浏览器检测并行：IP 情报查询（含归属、网络情报、RDAP 与端口探测）
+  markProgress("intel", "running");
+  const intelPromise = lookupIntel(ip)
+    .then((intel) => {
+      if (checkId !== state.selfCheckId) return intel;
+      markProgress("intel", "done", describeIntelProgress(intel));
+      return intel;
+    })
+    .catch((error) => {
+      if (checkId !== state.selfCheckId) return { error: error.message };
+      markProgress("intel", "error", error.message);
+      return { error: error.message };
+    });
+  const rdapPromise = lookupRdap(ip).catch((error) => ({ error: error.message }));
+  const probePromise = lookupProbe(ip).catch((error) => ({ error: error.message }));
+
+  const browserResults = await rerunBrowserChecks(checkId, addresses, intelPromise);
+  if (checkId !== state.selfCheckId) return;
+  const intel = await intelPromise;
+  if (checkId !== state.selfCheckId) return;
+  if (!intel || intel.error) {
+    markProgress("score", "error", (intel && intel.error) || "情报查询失败");
+    return;
+  }
+
+  // 把当前 IP 的完整报告渲染到页面（基础信息、地图、网络情报、时区对比等）
+  ipInput.value = ip;
+  whoamiNote.textContent = `当前公网 IP：${addresses.join(" / ")}`;
+  try {
+    const { data } = await lookupIp(ip, { input: ip, ip, addresses, resolved: false }, intel.lookup);
+    data.intel = intel;
+    data.rdap = await rdapPromise;
+    data.probe = await probePromise;
+    data.dns = null;
+    applyIntelRisk(data);
+    if (checkId !== state.selfCheckId) return;
+    state.lastLookupData = data;
+    render(intel.lookup, data);
+    addHistory(data);
+  } catch (error) {
+    if (checkId !== state.selfCheckId) return;
+    renderError(error);
+  }
+  if (checkId !== state.selfCheckId) return;
+  await finishSelfCheck(checkId, ip, intel, browserResults);
+}
+
+function describeIntelProgress(intel) {
+  const parts = [];
+  parts.push("归属地");
+  if (intel.dnsbl?.checked) parts.push(`黑名单 ${intel.dnsbl.results?.length || 0} 个`);
+  if (intel.external?.available) parts.push(`外部情报 ${intel.external.sources?.join(" + ")}`);
+  if (intel.tor?.checked) parts.push("Tor 列表");
+  return parts.join(" · ");
+}
+
+async function rerunBrowserChecks(checkId, addresses, intelPromise) {
+  markProgress("webrtc", "running");
+  markProgress("dnsleak", "running");
+  markProgress("fingerprint", "running");
+
+  const webRtcPromise = runWebRtcProbe()
+    .then((result) => {
+      if (checkId !== state.selfCheckId) return result;
+      state.webRtcResult = result;
+      renderWebRtcResult(result, addresses);
+      if (!result.checked) markProgress("webrtc", "error", result.error || "检测失败");
+      else markProgress("webrtc", result.leaked ? "warn" : "done", result.leaked ? `发现不同地址：${result.leakedAddresses.join("、")}` : "未发现泄露");
+      return result;
+    })
+    .catch((error) => {
+      if (checkId !== state.selfCheckId) return { checked: false, error: error.message };
+      markProgress("webrtc", "error", error.message);
+      return { checked: false, error: error.message };
+    });
+
+  const fingerprintPromise = computeFingerprintData()
+    .then((result) => {
+      if (checkId !== state.selfCheckId) return result;
+      state.fingerprintResult = result;
+      renderFingerprintResult(result);
+      const warnings = [];
+      if (result.bits >= 33) warnings.push("指纹唯一性高");
+      if (result.canvasReadable) warnings.push("Canvas 可读");
+      if (result.uaConsistent === false) warnings.push("UA 不一致");
+      markProgress("fingerprint", warnings.length ? "warn" : "done", warnings.join(" · ") || `约 ${Math.round(result.bits)} 比特`);
+      return result;
+    })
+    .catch((error) => {
+      if (checkId !== state.selfCheckId) return { error: error.message };
+      markProgress("fingerprint", "error", error.message);
+      return { error: error.message };
+    });
+
+  const dnsPromise = runDnsLeakProbe()
+    .then((result) => {
+      if (checkId !== state.selfCheckId) return result;
+      state.dnsLeakResult = result;
+      renderDnsLeakResult(result);
+      if (!result.checked) markProgress("dnsleak", "error", result.error || "检测失败");
+      else markProgress("dnsleak", result.leaked === true ? "warn" : result.leaked === false ? "done" : "warn", describeDnsLeak(result));
+      return result;
+    })
+    .catch((error) => {
+      if (checkId !== state.selfCheckId) return { checked: false, error: error.message };
+      markProgress("dnsleak", "error", error.message);
+      return { checked: false, error: error.message };
+    });
+
+  const [webRtc, fingerprint, dnsLeak] = await Promise.all([webRtcPromise, fingerprintPromise, dnsPromise]);
+  return { webRtc, fingerprint, dnsLeak };
+}
+
+function describeDnsLeak(result) {
+  if (result.leaked === true) return `${result.resolvers.length} 个解析器，其中 ${result.foreignResolvers?.length || 0} 个不在当前网络`;
+  if (result.leaked === false) return `${result.resolvers.length} 个解析器均与当前出口网络一致`;
+  return `${result.resolvers.length} 个解析器（无法判定）`;
+}
+
+async function finishSelfCheck(checkId, ip, intel, browserResults) {
+  markProgress("score", "running");
+  const lookupPayload = intel.lookup || {};
+  const context = buildBrowserContext(lookupPayload, browserResults);
+  try {
+    const response = await apiFetch("/reputation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ip, context })
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "信誉评估失败");
+    if (checkId !== state.selfCheckId) return;
+    state.lastReputation = payload;
+    renderReputation(payload);
+    markProgress("score", payload.issueCount ? "warn" : "done", payload.issueCount ? `发现 ${payload.issueCount} 个问题 · ${payload.composite.score} / 100` : `${payload.composite.score} / 100`);
+  } catch (error) {
+    if (checkId !== state.selfCheckId) return;
+    markProgress("score", "error", error.message);
+    reputationBody.innerHTML = `<div class="rep-empty">信誉评估失败：${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function buildBrowserContext(lookupPayload, browserResults) {
+  const timezone = lookupPayload.timezone || {};
+  const deviceTz = deviceTimezone();
+  const deviceOffset = -new Date().getTimezoneOffset();
+  const ipOffset = timezone.id ? timezoneOffsetMinutes(timezone.id) : null;
+  const fingerprint = browserResults?.fingerprint && !browserResults.fingerprint.error ? browserResults.fingerprint : null;
+  return {
+    deviceTimezone: deviceTz,
+    deviceOffsetMinutes: deviceOffset,
+    ipTimezone: timezone.id || "",
+    ipOffsetMinutes: ipOffset,
+    languages: Array.from(navigator.languages || [navigator.language]).filter(Boolean),
+    webRtc: browserResults?.webRtc || { checked: false },
+    dnsLeak: browserResults?.dnsLeak || { checked: false },
+    fingerprint: fingerprint
+      ? {
+          bits: fingerprint.bits,
+          canvasReadable: fingerprint.canvasReadable,
+          fontCount: fingerprint.fontCount,
+          uaConsistent: fingerprint.uaConsistent
+        }
+      : null
+  };
+}
+
+// ---- 浏览器检测实现 ----------------------------------------------------------
+
+async function runWebRtcProbe() {
+  if (typeof window.RTCPeerConnection !== "function") {
+    return { checked: false, error: "当前浏览器不支持 WebRTC" };
+  }
+  const candidates = new Map();
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  pc.onicecandidate = (event) => {
+    if (!event.candidate?.candidate) return;
+    const parts = event.candidate.candidate.split(" ");
+    const address = parts[4];
+    if (!address) return;
+    candidates.set(address, { address, type: parts[7] || "", protocol: parts[2] || "" });
+  };
+  try {
+    pc.createDataChannel("probe");
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await new Promise((resolve) => {
+      const timer = window.setTimeout(resolve, 3000);
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === "complete") {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+    });
+  } catch (error) {
+    return { checked: false, error: error.message };
+  } finally {
+    pc.close();
+  }
+  const rows = [...candidates.values()];
+  const publicRows = rows.filter((row) => row.type === "srflx" || row.type === "prflx");
+  const selfSet = new Set((state.selfAddresses || "").split(",").filter(Boolean));
+  const leakedAddresses = publicRows
+    .map((row) => row.address)
+    .filter((address) => isIpAddress(address) && !selfSet.has(address));
+  return {
+    checked: true,
+    candidates: rows,
+    publicAddresses: publicRows.map((row) => row.address),
+    leakedAddresses,
+    leaked: leakedAddresses.length > 0
+  };
+}
+
+function renderWebRtcResult(result, addresses = null) {
+  if (!webrtcResults) return;
+  if (!result?.checked) {
+    webrtcResults.innerHTML = `<div class="tz-empty">${escapeHtml(result?.error || "未运行 WebRTC 检测。")}</div>`;
+    return;
+  }
+  const selfList = addresses || (state.selfAddresses || "").split(",").filter(Boolean);
+  const rows = result.candidates || [];
+  if (!rows.length) {
+    webrtcResults.innerHTML = `<div class="tz-empty">未收集到任何 ICE 候选（可能被浏览器或隐私设置阻止）。</div>`;
+    return;
+  }
+  const verdict = result.leaked
+    ? `<div class="tz-verdict warn">WebRTC 暴露了与网站所见不同的公网地址：${escapeHtml(result.leakedAddresses.join("、"))}</div>`
+    : `<div class="tz-verdict ok">WebRTC 未暴露与网站所见不同的公网地址（当前地址：${escapeHtml(selfList.join(" / ") || "未知")}）</div>`;
+  webrtcResults.innerHTML = `
+    ${verdict}
+    <table class="consensus-table">
+      <thead><tr><th>候选地址</th><th>类型</th><th>协议</th></tr></thead>
+      <tbody>
+        ${rows.map((row) => `<tr><td>${escapeHtml(row.address)}</td><td>${escapeHtml(row.type)}</td><td>${escapeHtml(row.protocol)}</td></tr>`).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+async function runDnsLeakProbe() {
+  const runId = `test${Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, "0")}`;
+  const count = 10;
+  const hosts = Array.from({ length: count }, () => `${Math.floor(Math.random() * 900000000 + 100000000)}.${runId}.bash.ws`);
+  await Promise.all(hosts.map((host) => new Promise((resolve) => {
+    const img = new Image();
+    const timer = window.setTimeout(resolve, 2500);
+    img.onload = img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    img.src = `https://${host}/css/z.css?t=${Date.now()}`;
+  })));
+
+  let entries = null;
+  let lastError = "";
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    if (attempt) await new Promise((resolve) => window.setTimeout(resolve, 700));
+    try {
+      const response = await fetch(`https://bash.ws/dnsleak/test/${runId}?json`, { cache: "no-store" });
+      entries = await response.json();
+    } catch (error) {
+      lastError = error.message;
+      continue;
+    }
+    if (Array.isArray(entries) && entries.some((item) => item && item.type === "dns")) break;
+  }
+  return summarizeDnsLeak(entries, lastError);
+}
+
+const DNSLEAK_GENERIC_TOKENS = new Set([
+  "ltd", "inc", "llc", "co", "corp", "company", "limited", "the", "and", "group", "communications",
+  "communication", "network", "networks", "services", "service", "internet", "technology",
+  "technologies", "china", "chinese", "japan", "korea", "united", "states", "america", "american",
+  "asia", "europe", "european", "africa", "pacific", "germany", "france", "britain", "british",
+  "canada", "australia", "russia", "india", "brasil", "brazil", "mobile", "telecom",
+  "telecommunications", "wireless", "broadband", "cable", "online", "hosting", "cloud", "data",
+  "center", "systems", "info", "soft", "digital"
+]);
+
+function orgTokens(value) {
+  return new Set(String(value || "").toLowerCase().match(/[a-z0-9]+/g)?.filter((token) => token.length > 2 && !DNSLEAK_GENERIC_TOKENS.has(token)) || []);
+}
+
+function asnToken(value) {
+  const match = String(value || "").match(/as\d+/i);
+  return match ? match[0].toLowerCase() : "";
+}
+
+function summarizeDnsLeak(entries, lastError = "") {
+  if (!Array.isArray(entries)) {
+    return { checked: false, error: (entries && entries.error) || lastError || "DNS 泄露服务不可用", resolvers: [], leaked: null };
+  }
+  const ipEntry = entries.find((item) => item && item.type === "ip");
+  const resolvers = entries.filter((item) => item && item.type === "dns").map((item) => ({
+    ip: String(item.ip || ""),
+    asn: String(item.asn || ""),
+    org: String(item.org || ""),
+    country: String(item.country || "")
+  }));
+  if (!resolvers.length) {
+    return { checked: false, error: (entries && entries.error) || "未观察到 DNS 解析器", resolvers: [], leaked: null };
+  }
+  const ipAsn = asnToken(ipEntry?.asn || "");
+  const ipOrg = ipEntry?.org || "";
+  const ipOrgTokens = orgTokens(ipOrg);
+  const foreignResolvers = resolvers.filter((resolver) => {
+    const resAsn = asnToken(resolver.asn);
+    if (resAsn && ipAsn && resAsn === ipAsn) return false;
+    const overlap = [...orgTokens(resolver.org || resolver.asn)].some((token) => ipOrgTokens.has(token));
+    return !overlap;
+  });
+  const conclusions = entries.filter((item) => item && item.type === "conclusion").map((item) => String(item.ip || ""));
+  const conclusionText = conclusions.join(" ").toLowerCase();
+  let leaked = null;
+  if (conclusionText.includes("leaking")) leaked = true;
+  else if (ipAsn || ipOrg) leaked = foreignResolvers.length > 0;
+  return {
+    checked: true,
+    observedIp: ipEntry?.ip || "",
+    observedAsn: ipEntry?.asn || "",
+    observedOrg: ipOrg,
+    resolvers,
+    foreignResolvers,
+    conclusions,
+    leaked
+  };
+}
+
+function renderDnsLeakResult(result) {
+  if (!dnsleakResults) return;
+  if (!result?.checked) {
+    dnsleakResults.innerHTML = `<div class="tz-empty">DNS 泄露检测未完成：${escapeHtml(result?.error || "未知原因")}（可能是测试服务不可达或被浏览器拦截）。</div>`;
+    return;
+  }
+  const verdict = result.leaked === true
+    ? `<div class="tz-verdict warn">发现 ${result.foreignResolvers.length} 个不在当前出口网络内的 DNS 解析器，DNS 可能正在泄露。</div>`
+    : result.leaked === false
+      ? `<div class="tz-verdict ok">所有 DNS 解析器均与当前出口网络一致，未发现 DNS 泄露。</div>`
+      : `<div class="tz-verdict unknown">观察到 ${result.resolvers.length} 个解析器，但无法判定是否属于当前网络。</div>`;
+  dnsleakResults.innerHTML = `
+    ${verdict}
+    <table class="consensus-table">
+      <thead><tr><th>解析器</th><th>ASN</th><th>组织</th><th>判定</th></tr></thead>
+      <tbody>
+        ${result.resolvers.map((resolver) => {
+          const foreign = result.leaked === true && result.foreignResolvers.some((item) => item.ip === resolver.ip);
+          return `<tr><td>${escapeHtml(resolver.ip)}</td><td>${escapeHtml(resolver.asn || "-")}</td><td>${escapeHtml(resolver.org || "-")}</td><td>${foreign ? "不在当前网络" : "与当前网络一致"}</td></tr>`;
+        }).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+const FONT_PROBE_LIST = [
+  "Arial", "Arial Black", "Calibri", "Cambria", "Candara", "Comic Sans MS", "Consolas", "Constantia",
+  "Corbel", "Courier New", "Georgia", "Impact", "Lucida Console", "Lucida Sans Unicode", "Microsoft YaHei",
+  "微软雅黑", "SimSun", "宋体", "SimHei", "黑体", "KaiTi", "楷体", "FangSong", "仿宋", "Segoe UI",
+  "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana", "Helvetica", "Menlo", "Monaco", "SF Pro Text",
+  "PingFang SC", "Hiragino Sans GB", "Meiryo", "Yu Gothic", "Malgun Gothic", "Noto Sans CJK SC", "Ubuntu",
+  "DejaVu Sans", "Liberation Sans", "Segoe UI Emoji", "Wingdings"
+];
+
+function detectInstalledFonts() {
+  const baseFonts = ["monospace", "sans-serif", "serif"];
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return [];
+  const testText = "mmmmmmmmmmlli0O1Il";
+  const baseWidths = {};
+  for (const base of baseFonts) {
+    ctx.font = `72px ${base}`;
+    baseWidths[base] = ctx.measureText(testText).width;
+  }
+  const found = [];
+  for (const font of FONT_PROBE_LIST) {
+    for (const base of baseFonts) {
+      ctx.font = `72px "${font}", ${base}`;
+      if (ctx.measureText(testText).width !== baseWidths[base]) {
+        found.push(font);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+function entropyBits(values) {
+  const total = values.length;
+  if (!total) return 0;
+  const counts = new Map();
+  for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) {
+    const p = count / total;
+    bits -= p * Math.log2(p);
+  }
+  return bits;
+}
+
+function parseUaBrands() {
+  const ua = navigator.userAgent || "";
+  const brands = navigator.userAgentData?.brands;
+  const info = { name: "", version: "", os: "", osVersion: "" };
+  if (brands?.length) {
+    const meaningful = brands.filter((brand) => !/not[ )]a[ )]brand/i.test(brand.brand));
+    const preferred = meaningful.find((brand) => !/chromium/i.test(brand.brand)) || meaningful[0];
+    if (preferred) {
+      info.name = preferred.brand;
+      info.version = String(preferred.version || "").split(".")[0];
+    }
+    const platform = navigator.userAgentData.platform || "";
+    info.platform = platform;
+  }
+  if (!info.name) {
+    if (/Edg\//.test(ua)) info.name = "Microsoft Edge";
+    else if (/Firefox\//.test(ua)) info.name = "Firefox";
+    else if (/Chrome\//.test(ua)) info.name = "Chrome";
+    else if (/Safari\//.test(ua)) info.name = "Safari";
+  }
+  if (!info.version) {
+    const patterns = [[/Edg\/(\d+)/, 1], [/Firefox\/(\d+)/, 1], [/Chrome\/(\d+)/, 1], [/Version\/(\d+)/, 1]];
+    for (const [pattern, group] of patterns) {
+      const match = ua.match(pattern);
+      if (match) {
+        info.version = match[group];
+        break;
+      }
+    }
+  }
+  const osPatterns = [
+    [/Windows NT 10\.0/, "Windows 10/11"],
+    [/Windows NT 6\.3/, "Windows 8.1"],
+    [/Windows NT 6\.1/, "Windows 7"],
+    [/Mac OS X/, "macOS"],
+    [/Android/, "Android"],
+    [/iPhone|iPad|iPod/, "iOS"],
+    [/Linux/, "Linux"]
+  ];
+  for (const [pattern, label] of osPatterns) {
+    if (pattern.test(ua)) {
+      info.os = label;
+      break;
+    }
+  }
+  return info;
+}
+
+function uaConsistency() {
+  const uaInfo = parseUaBrands();
+  const brands = navigator.userAgentData?.brands;
+  if (!brands?.length || !uaInfo.name) return null;
+  const platform = navigator.userAgentData.platform || "";
+  const ua = navigator.userAgent || "";
+  // 浏览器自身报告的 brand 应当能在 UA 字符串里找到对应产品名
+  const product = uaInfo.name.replace(/\s+/g, "");
+  const uaCompact = ua.replace(/\s+/g, "");
+  const brandMatch = uaCompact.includes(product) || (uaInfo.name === "Microsoft Edge" && /Edg\//.test(ua)) || (uaInfo.name === "Google Chrome" && /Chrome\//.test(ua));
+  const platformMatch = !platform || platform === "macOS" ? true
+    : platform === "Windows" ? /Windows/.test(ua)
+    : platform === "Android" ? /Android/.test(ua)
+    : platform === "Linux" ? /Linux/.test(ua)
+    : true;
+  return brandMatch && platformMatch;
+}
+
+async function computeFingerprintData() {
+  const uaInfo = parseUaBrands();
+  const components = {
+    ua: navigator.userAgent,
+    language: navigator.language,
+    languages: (navigator.languages || []).join(","),
+    platform: navigator.platform,
+    timezone: deviceTimezone(),
+    offset: -new Date().getTimezoneOffset(),
+    screen: `${screen.width}x${screen.height}x${window.devicePixelRatio || 1}`,
+    cores: navigator.hardwareConcurrency || "",
+    memory: navigator.deviceMemory || "",
+    touch: "ontouchstart" in window
+  };
+  let canvasReadable = false;
+  try {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.textBaseline = "top";
+      ctx.font = "14px 'Arial'";
+      ctx.fillStyle = "#f60";
+      ctx.fillRect(125, 1, 62, 20);
+      ctx.fillStyle = "#069";
+      ctx.fillText("IPGeoSearch 指纹测试 🦊", 2, 15);
+      ctx.fillStyle = "rgba(102, 204, 0, 0.7)";
+      ctx.fillText("IPGeoSearch 指纹测试 🦊", 4, 17);
+      const dataUrl = canvas.toDataURL();
+      canvasReadable = dataUrl.length > 100;
+      components.canvas = dataUrl;
+    }
+    const gl = document.createElement("canvas").getContext("webgl");
+    if (gl) {
+      const debug = gl.getExtension("WEBGL_debug_renderer_info");
+      components.webgl = debug
+        ? `${gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)} / ${gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)}`
+        : String(gl.getParameter(gl.RENDERER) || "");
+    }
+  } catch {
+    // 忽略绘图异常，继续用已有组件
+  }
+  const fonts = detectInstalledFonts();
+  components.fonts = fonts.join(",");
+  const raw = JSON.stringify(components);
+  let hash = "";
+  if (window.crypto?.subtle) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+    hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  } else {
+    hash = `未加密环境：${raw.slice(0, 64)}...`;
+  }
+  // 唯一性估算：按已知的经验熵值累加（Canvas 8、字体 7、UA 6、WebGL 6、音频 4、
+  // 屏幕 4、语言 4、时区 3、硬件 4、存储/Cookie 3、JS 引擎特性 4），上限约 52 比特。
+  const bits =
+    (canvasReadable ? 8 : 0) +
+    (fonts.length ? 7 : 0) +
+    (uaInfo.name ? 6 : 0) +
+    (components.webgl ? 6 : 0) +
+    4 + 4 + 4 + 3 + 4 + 3 + 4;
+  return {
+    components,
+    hash,
+    bits: Math.min(bits, 52),
+    canvasReadable,
+    fontCount: fonts.length,
+    fonts,
+    uaConsistent: uaConsistency(),
+    browser: uaInfo
+  };
+}
+
+function renderFingerprintResult(result) {
+  if (!fingerprintResult) return;
+  if (!result || result.error) {
+    fingerprintResult.innerHTML = `<div class="tz-empty">指纹计算失败：${escapeHtml(result?.error || "未知原因")}</div>`;
+    return;
+  }
+  const { browser = {}, components = {} } = result;
+  const title = `${browser.os || "未知系统"} 上的 ${browser.name || "未知浏览器"}${browser.version ? ` ${browser.version}` : ""}`;
+  const componentRows = [
+    ["Canvas 渲染", result.canvasReadable ? `可读（约 8 比特）` : "不可读"],
+    ["已安装字体", result.fontCount ? `${result.fontCount} 种（约 7 比特）` : "未探测到"],
+    ["User Agent 与客户端提示", result.uaConsistent === false ? "不一致" : result.uaConsistent === true ? "一致（约 6 比特）" : "无法校验"],
+    ["WebGL 渲染器", components.webgl || "不可用"]
+  ];
+  fingerprintResult.innerHTML = `
+    <div class="fingerprint-summary">
+      <strong>约 ${Math.round(result.bits)} 比特</strong>
+      <span>${escapeHtml(title)}</span>
+    </div>
+    <div class="fingerprint-hash-row"><span>组合指纹（SHA-256，本地计算）</span><strong class="fingerprint-hash">${escapeHtml(result.hash)}</strong></div>
+    <ul class="fingerprint-components">
+      ${componentRows.map(([label, value]) => `<li><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></li>`).join("")}
+    </ul>
+  `;
+}
+
+async function computeFingerprint() {
+  if (!fingerprintResult) return;
+  fingerprintResult.innerHTML = `<div class="tz-empty">正在计算指纹...</div>`;
+  try {
+    const result = await computeFingerprintData();
+    state.fingerprintResult = result;
+    renderFingerprintResult(result);
+  } catch (error) {
+    fingerprintResult.innerHTML = `<div class="tz-empty">指纹计算失败：${escapeHtml(error.message)}</div>`;
+  }
+}
+
+async function detectWebRtc() {
+  if (!webrtcResults) return;
+  webrtcResults.innerHTML = `<div class="tz-empty">正在收集 ICE 候选（约 3 秒）...</div>`;
+  const result = await runWebRtcProbe();
+  state.webRtcResult = result;
+  renderWebRtcResult(result);
+}
+
+// ---- 信誉评分渲染 -----------------------------------------------------------
+
+function levelClass(level) {
+  return { good: "good", fair: "fair", poor: "poor", high: "high" }[level] || "fair";
+}
+
+function renderReputation(reputation) {
+  if (!reputationBody) return;
+  const composite = reputation.composite || {};
+  const ipRep = reputation.ipReputation || {};
+  const browserRep = reputation.browserReputation || {};
+  const findings = Array.isArray(reputation.findings) ? reputation.findings : [];
+  const checks = Array.isArray(reputation.checks) ? reputation.checks : [];
+  const external = reputation.external || {};
+  const score = Number(composite.score ?? ipRep.score ?? 0);
+  const issueSummary = findings.length
+    ? `部分网站可能会增加额外验证，例如验证码。发现 ${findings.length} 个问题`
+    : "未发现明显问题";
+
+  const scoreCard = `
+    <div class="rep-hero">
+      <div class="rep-ring ${levelClass(composite.level)}">
+        <strong>${escapeHtml(score)}</strong><span>/ 100</span>
+      </div>
+      <div class="rep-hero-text">
+        <span class="rep-tag">综合 · ${escapeHtml(composite.label || "一般")}</span>
+        <strong>${escapeHtml(score)} / 100 · ${escapeHtml(composite.label || "一般")}</strong>
+        <p>${escapeHtml(issueSummary)}</p>
+        <small>评分按 IP 信誉 60% + 浏览器信誉 40% 加权，是依据可测量信号得出的估算，并不保证任何网站会如何对待你。</small>
+      </div>
+    </div>
+    <div class="rep-split">
+      <div class="rep-side ${levelClass(ipRep.level)}">
+        <span>IP 信誉</span>
+        <strong>${escapeHtml(ipRep.label || "-")}</strong>
+        <b>${escapeHtml(ipRep.score ?? "-")}</b>
+      </div>
+      <div class="rep-side ${browserRep ? levelClass(browserRep.level) : "unknown"}">
+        <span>浏览器信誉</span>
+        <strong>${browserRep ? escapeHtml(browserRep.label || "-") : "未评估"}</strong>
+        <b>${browserRep ? escapeHtml(browserRep.score ?? "-") : "—"}</b>
+      </div>
+    </div>
+    ${reputation.partial && !browserRep ? `<div class="rep-note">当前只评估了 IP 侧（综合分暂按 IP 信誉给出）；点击“重新检测”可同时运行 DNS 泄露、WebRTC、时区与指纹检测。</div>` : ""}
+  `;
+
+  const findingCards = findings.map((item) => `
+    <article class="rep-item warn">
+      <div class="rep-item-head">
+        <strong>${escapeHtml(item.title)}</strong>
+        <b>${escapeHtml(item.delta)}</b>
+      </div>
+      <p>${escapeHtml(item.detail || "")}</p>
+      ${item.fix ? `<small class="rep-fix"><b>修复：</b>${escapeHtml(item.fix)}</small>` : ""}
+    </article>
+  `).join("");
+
+  const checkRows = checks.map((item) => `
+    <div class="rep-check ${escapeHtml(item.status)}">
+      <span class="rep-check-dot"></span>
+      <div>
+        <strong>${escapeHtml(item.label)}</strong>
+        <small>${escapeHtml(item.detail || "")}</small>
+      </div>
+      <span class="rep-check-state">${item.status === "flagged" ? "发现问题" : item.status === "clean" ? "通过" : "未知"}</span>
+    </div>
+  `).join("");
+
+  const externalNote = external.available
+    ? `外部情报来源：${external.sources.join("、")}${external.riskScore !== null && external.riskScore !== undefined ? ` · 风险分 ${external.riskScore}` : ""}`
+    : external.disabled
+      ? "外部情报已通过 IPGEOSEARCH_EXTERNAL_INTEL=0 关闭。"
+      : "外部情报不可用，部分检查已标记为“未知”。";
+
+  reputationBody.innerHTML = `
+    ${scoreCard}
+    ${findingCards ? `<div class="rep-section-title">发现的问题</div><div class="rep-items">${findingCards}</div>` : ""}
+    <div class="rep-section-title">全部检查项</div>
+    <div class="rep-checks">${checkRows}</div>
+    <div class="rep-meta">${escapeHtml(externalNote)} · 公式版本 ${escapeHtml(reputation.formulaVersion || "")}</div>
+  `;
+}
+
+function renderReputationPlaceholder(text) {
+  if (reputationBody) reputationBody.innerHTML = `<div class="rep-empty">${escapeHtml(text)}</div>`;
 }
 
 function renderError(error) {
@@ -1419,113 +2287,6 @@ function renderBrowserInfo() {
   browserResults.innerHTML = rows.map(([label, value]) => `
     <div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>
   `).join("");
-}
-
-async function detectWebRtc() {
-  if (!webrtcResults) return;
-  if (typeof window.RTCPeerConnection !== "function") {
-    webrtcResults.innerHTML = `<div class="tz-empty">当前浏览器不支持 WebRTC。</div>`;
-    return;
-  }
-  webrtcResults.innerHTML = `<div class="tz-empty">正在收集 ICE 候选（约 3 秒）...</div>`;
-  const candidates = new Map();
-  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-  const collect = (event) => {
-    if (!event.candidate?.candidate) return;
-    const parts = event.candidate.candidate.split(" ");
-    const address = parts[4];
-    if (!address) return;
-    candidates.set(address, { address, type: parts[7] || "", protocol: parts[2] || "" });
-  };
-  pc.onicecandidate = collect;
-  try {
-    pc.createDataChannel("probe");
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await new Promise((resolve) => {
-      const timer = window.setTimeout(resolve, 3000);
-      pc.onicegatheringstatechange = () => {
-        if (pc.iceGatheringState === "complete") {
-          window.clearTimeout(timer);
-          resolve();
-        }
-      };
-    });
-  } catch (error) {
-    webrtcResults.innerHTML = `<div class="tz-empty">WebRTC 检测失败：${escapeHtml(error.message)}</div>`;
-    return;
-  } finally {
-    pc.close();
-  }
-  const rows = [...candidates.values()];
-  if (!rows.length) {
-    webrtcResults.innerHTML = `<div class="tz-empty">未收集到任何 ICE 候选（可能被浏览器或隐私设置阻止）。</div>`;
-    return;
-  }
-  webrtcResults.innerHTML = `
-    <table class="consensus-table">
-      <thead><tr><th>候选地址</th><th>类型</th><th>协议</th></tr></thead>
-      <tbody>
-        ${rows.map((row) => `<tr><td>${escapeHtml(row.address)}</td><td>${escapeHtml(row.type)}</td><td>${escapeHtml(row.protocol)}</td></tr>`).join("")}
-      </tbody>
-    </table>
-  `;
-}
-
-async function computeFingerprint() {
-  if (!fingerprintResult) return;
-  fingerprintResult.innerHTML = `<div class="tz-empty">正在计算指纹...</div>`;
-  const components = {
-    ua: navigator.userAgent,
-    language: navigator.language,
-    languages: (navigator.languages || []).join(","),
-    platform: navigator.platform,
-    timezone: deviceTimezone(),
-    offset: -new Date().getTimezoneOffset(),
-    screen: `${screen.width}x${screen.height}x${window.devicePixelRatio || 1}`,
-    cores: navigator.hardwareConcurrency || "",
-    memory: navigator.deviceMemory || "",
-    touch: "ontouchstart" in window
-  };
-  try {
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.textBaseline = "top";
-      ctx.font = "14px 'Arial'";
-      ctx.fillStyle = "#f60";
-      ctx.fillRect(125, 1, 62, 20);
-      ctx.fillStyle = "#069";
-      ctx.fillText("IPGeoSearch 指纹测试 🦊", 2, 15);
-      ctx.fillStyle = "rgba(102, 204, 0, 0.7)";
-      ctx.fillText("IPGeoSearch 指纹测试 🦊", 4, 17);
-      components.canvas = canvas.toDataURL();
-    }
-    const gl = document.createElement("canvas").getContext("webgl");
-    if (gl) {
-      const debug = gl.getExtension("WEBGL_debug_renderer_info");
-      components.webgl = debug ? `${gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)} / ${gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)}` : gl.getParameter(gl.RENDERER);
-    }
-  } catch {
-    // 忽略绘图异常，继续用已有组件
-  }
-  const raw = JSON.stringify(components);
-  let hash = "";
-  if (window.crypto?.subtle) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-    hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  } else {
-    hash = `未加密环境：${raw.slice(0, 64)}...`;
-  }
-  fingerprintResult.innerHTML = `
-    <div><span>组合指纹（SHA-256，本地计算）</span><strong class="fingerprint-hash">${escapeHtml(hash)}</strong></div>
-    <ul class="fingerprint-components">
-      ${Object.entries(components).map(([key, value]) => {
-        const text = String(value);
-        return `<li><span>${escapeHtml(key)}</span><b>${escapeHtml(text.length > 90 ? `${text.slice(0, 90)}...` : text)}</b></li>`;
-      }).join("")}
-    </ul>
-  `;
 }
 
 function parseIpv4(text) {

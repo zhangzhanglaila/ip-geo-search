@@ -149,3 +149,29 @@ def test_dnsbl_reference_only_is_marked_reference():
     config = {"zone": "dnsbl-2.uceprotect.net", "referenceOnly": True, "rcodes": {"127.0.0.2": "网段"}}
     result = _classify_dnsbl_response(config, [{"value": "127.0.0.2"}])
     assert result["status"] == "reference"
+
+
+def test_nxdomain_means_clean_not_error(monkeypatch):
+    from ipgeosearch import dns
+
+    def fake_query(host, record_type, server):
+        raise ValueError("dns server returned code 3")
+
+    monkeypatch.setattr(dns, "query_server", fake_query)
+    row = dns._query_one_dnsbl({"zone": "bl.example", "name": "Example"}, "1.2.3.4", "223.5.5.5")
+    assert row["status"] == "clean"
+
+
+def test_pbl_code_is_reference_not_listed():
+    from ipgeosearch.dns import _classify_dnsbl_response
+
+    config = {
+        "zone": "zen.spamhaus.org",
+        "referenceOnly": False,
+        "rcodes": {"127.0.0.11": "PBL：按 ASN 策略收录的动态地址（仅参考，不代表滥用）"},
+        "referenceCodes": ("127.0.0.9", "127.0.0.10", "127.0.0.11"),
+    }
+    result = _classify_dnsbl_response(config, [{"value": "127.0.0.11"}])
+    assert result["status"] == "reference"
+    result = _classify_dnsbl_response(config, [{"value": "127.0.0.2"}])
+    assert result["status"] == "listed"

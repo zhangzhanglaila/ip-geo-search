@@ -32,7 +32,7 @@
           </span>
         </div>
         <h1>IP地址查询</h1>
-        <p>快速查询 IP 地址的详细信息和风险评估</p>
+        <p>每次刷新自动检测你当前的公网 IP，并评估 IP 信誉、浏览器信誉与各项泄露风险</p>
         <div class="mode-switch" role="tablist" aria-label="查询模式">
           <button type="button" class="active" id="singleModeButton" aria-selected="true">单个查询</button>
           <button type="button" id="batchModeButton" aria-selected="false">多个查询</button>
@@ -43,14 +43,23 @@
             name="ip"
             autocomplete="off"
             spellcheck="false"
-            value="117.151.83.202"
+            value=""
             aria-label="IP address or domain"
-            placeholder="请输入 IP 或域名"
+            placeholder="正在检测当前 IP…（也可输入 IP 或域名）"
           />
-          <button type="button" id="myIpButton" class="ghost-action" title="查询服务端看到的访问者地址（可选配置 IPGEOSEARCH_PUBLIC_IP_URL 获取公网 IP）">我的 IP</button>
+          <button type="button" id="myIpButton" class="ghost-action" title="重新检测访问者公网 IP 并运行完整评估">我的 IP</button>
           <button type="submit">立即查询</button>
         </form>
         <div class="whoami-note" id="whoamiNote" aria-live="polite"></div>
+      </section>
+
+      <section class="panel progress-panel" id="progressPanel">
+        <header>
+          <span>●</span>
+          <h2>检测进度</h2>
+          <span class="progress-badge" id="progressBadge">准备中</span>
+        </header>
+        <ol class="progress-list" id="progressList" aria-live="polite"></ol>
       </section>
 
       <section class="utility-grid is-hidden" id="multiTools">
@@ -105,16 +114,27 @@
         <article>
           <span class="dot green"></span>
           <span id="ipv4Label">我的 IPv4 地址</span>
-          <strong id="ipv4Value">-</strong>
+          <strong id="ipv4Value">检测中…</strong>
         </article>
         <article>
           <span class="dot blue"></span>
           <span id="ipv6Label">我的 IPv6 地址</span>
-          <strong id="ipv6Value">未检测到 IPv6</strong>
+          <strong id="ipv6Value">检测中…</strong>
         </article>
       </section>
 
-      <section class="panel" id="resultPanel">
+      <section class="panel reputation-panel" id="reputationPanel">
+        <header>
+          <span>●</span>
+          <h2>信誉评分</h2>
+          <button type="button" class="mini-action" id="rerunCheckButton">重新检测</button>
+        </header>
+        <div class="reputation-body" id="reputationBody" aria-live="polite">
+          <div class="rep-empty">正在准备检测…</div>
+        </div>
+      </section>
+
+      <section class="panel is-hidden" id="resultPanel">
         <header><span>●</span><h2>基础信息</h2></header>
         <div class="info-grid">
           <div><span>IP 地址</span><strong id="basicIp">-</strong><button type="button" class="copy-button" data-copy-target="basicIp">复制</button></div>
@@ -135,21 +155,21 @@
         </div>
       </section>
 
-      <section class="panel timezone-panel">
+      <section class="panel timezone-panel is-hidden" id="timezonePanel">
         <header><span>●</span><h2>时区对比</h2></header>
         <div class="tz-grid" id="timezoneResults" aria-live="polite">
           <div class="tz-empty">查询后对比设备时区与 IP 所在时区。</div>
         </div>
       </section>
 
-      <section class="panel consensus-panel">
+      <section class="panel consensus-panel is-hidden" id="consensusPanel">
         <header><span>●</span><h2>数据源一致性</h2></header>
         <div class="consensus-grid" id="consensusResults" aria-live="polite">
           <div class="consensus-empty">查询后对比各数据源对国家、城市与坐标的判断。</div>
         </div>
       </section>
 
-      <section class="panel map-panel">
+      <section class="panel map-panel is-hidden" id="mapPanel">
         <header><span>●</span><h2>地理位置</h2></header>
         <div class="map-stage" aria-label="IP location map">
           <div id="mapCanvas" class="online-map"></div>
@@ -157,7 +177,7 @@
         </div>
       </section>
 
-      <section class="panel dns-panel">
+      <section class="panel dns-panel is-hidden" id="dnsPanel">
         <header>
           <span>●</span>
           <h2>DNS 查询</h2>
@@ -168,7 +188,7 @@
         </div>
       </section>
 
-      <section class="panel intel-panel">
+      <section class="panel intel-panel is-hidden" id="intelPanel">
         <header>
           <span>●</span>
           <h2>网络情报</h2>
@@ -179,7 +199,7 @@
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel is-hidden" id="analysisPanel">
         <header><span>●</span><h2>综合安全分析</h2></header>
         <table class="analysis-table">
           <thead>
@@ -203,15 +223,16 @@
         </header>
         <div class="browser-grid" id="browserResults" aria-live="polite"></div>
         <div class="tool-actions browser-actions">
-          <button type="button" id="webrtcButton">检测 WebRTC 候选地址</button>
-          <button type="button" id="fingerprintButton">计算浏览器指纹</button>
+          <button type="button" id="webrtcButton">重新检测 WebRTC</button>
+          <button type="button" id="fingerprintButton">重新计算指纹</button>
           <button type="button" id="copyBrowserButton">复制</button>
         </div>
+        <div class="dnsleak-results" id="dnsleakResults"></div>
         <div class="webrtc-results" id="webrtcResults"></div>
         <div class="fingerprint-result" id="fingerprintResult"></div>
       </section>
 
-      <section class="panel toolkit-panel">
+      <section class="panel toolkit-panel" id="toolkitPanel">
         <header>
           <span>●</span>
           <h2>网络计算器</h2>
@@ -270,6 +291,21 @@
             <strong>连通性检测</strong>
             <code>GET /probe?target=github.com</code>
             <span>检测 80/443 端口可达性和连接耗时。</span>
+          </article>
+          <article>
+            <strong>综合信誉</strong>
+            <code>POST /reputation</code>
+            <span>提交 IP 与浏览器检测上下文（时区、语言、DNS 泄露、WebRTC、指纹），返回 0–100 的 IP 信誉、浏览器信誉与综合评分，含逐条扣分项与修复建议。</span>
+          </article>
+          <article>
+            <strong>DNS 泄露检测</strong>
+            <code>GET /dnsleak?ip=8.8.8.8</code>
+            <span>服务端执行一次 DNS 泄露检测，返回观察到的解析器及是否与当前出口网络一致。</span>
+          </article>
+          <article>
+            <strong>访问者地址</strong>
+            <code>GET /whoami</code>
+            <span>返回服务端看到的访问者地址（可选 IPGEOSEARCH_PUBLIC_IP_URL 获取公网 IP）。</span>
           </article>
           <article>
             <strong>接口密钥</strong>

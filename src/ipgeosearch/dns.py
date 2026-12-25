@@ -42,9 +42,11 @@ DNSBL_ZONES: tuple[dict[str, object], ...] = (
             "127.0.0.3": "SBL：按 ASN 策略收录",
             "127.0.0.4": "XBL：僵尸网络或被入侵主机",
             "127.0.0.9": "DROP：被劫持的网段（仅参考）",
-            "127.0.0.10": "PBL：动态/住宅 IP 不应直发邮件",
-            "127.0.0.11": "PBL：按 ASN 策略收录",
+            "127.0.0.10": "PBL：动态/住宅 IP 不应直发邮件（仅参考，不代表滥用）",
+            "127.0.0.11": "PBL：按 ASN 策略收录的动态地址（仅参考，不代表滥用）",
         },
+        # PBL 描述的是"住宅/动态地址不应用于直发邮件"，不是滥用记录；与 SBL/XBL 区分开。
+        "referenceCodes": ("127.0.0.9", "127.0.0.10", "127.0.0.11"),
     },
     {
         "zone": "bl.spamcop.net",
@@ -336,7 +338,9 @@ def _classify_dnsbl_response(zone_config: dict[str, object], records: list[dict[
         return {"status": "clean", "code": "", "meaning": ""}
     code = matched[0]
     meaning = str(rcodes.get(code, "已收录")) if isinstance(rcodes, dict) else "已收录"
-    status = "reference" if zone_config.get("referenceOnly") else "listed"
+    reference_codes = zone_config.get("referenceCodes") or ()
+    is_reference = bool(zone_config.get("referenceOnly")) or code in reference_codes
+    status = "reference" if is_reference else "listed"
     return {"status": status, "code": code, "meaning": meaning}
 
 
@@ -354,6 +358,13 @@ def _query_one_dnsbl(zone_config: dict[str, object], reversed_ip: str, server: s
     }
     try:
         records = query_server(f"{reversed_ip}.{zone}", DNS_RECORD_TYPES["A"], server)
+    except ValueError as exc:
+        # NXDOMAIN（rcode 3）在黑名单查询里就是"没有被收录"，不是错误。
+        if "returned code 3" in str(exc):
+            row.update({"status": "clean", "code": "", "meaning": ""})
+            return row
+        row["error"] = str(exc)
+        return row
     except Exception as exc:
         row["error"] = str(exc)
         return row
