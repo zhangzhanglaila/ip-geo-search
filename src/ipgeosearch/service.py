@@ -9,7 +9,7 @@ from collections import OrderedDict
 from copy import deepcopy
 from typing import Any
 
-from . import geo_meta, scoring
+from . import geo_meta, scoring, tor
 from .config import Paths
 from .geoip2_adapter import GeoIp2Adapter
 from .ip2region_adapter import Ip2RegionAdapter
@@ -79,7 +79,10 @@ class IPGeoSearch:
             "results": results,
         }
         # 类型与风险评分统一在这里产出，前端与 /intel 都直接复用，避免两套规则漂移。
-        payload["risk"] = scoring.classify(parsed, payload)
+        # /lookup 只用本地已有的 Tor 列表（不发起网络请求）；/intel 会做完整检查。
+        tor_payload = tor.lookup_unknown(parsed)
+        tor_exit = tor_payload.get("isTorExit") if tor_payload.get("checked") else None
+        payload["risk"] = scoring.classify(parsed, payload, tor_exit=tor_exit if isinstance(tor_exit, bool) else None)
         payload["timezone"] = geo_meta.extract_timezone(payload)
         self._cache_put(cache_key, payload)
         return deepcopy(payload)

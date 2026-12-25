@@ -65,6 +65,11 @@ def base_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         "dnsbl_lookup",
         lambda ip: {"checked": True, "server": "test", "matches": [], "errors": {}},
     )
+    monkeypatch.setattr(
+        http_app,
+        "tor_lookup",
+        lambda ip: {"ip": str(ip), "checked": True, "isTorExit": False},
+    )
     monkeypatch.delenv("IPGEOSEARCH_API_KEY", raising=False)
     monkeypatch.delenv("IPGEOSEARCH_TMAP_KEY", raising=False)
 
@@ -149,7 +154,11 @@ def test_intel_embeds_lookup_result(base_url: str):
         "proxyLike",
         "serverLike",
         "abuseLike",
+        "signals",
+        "formulaVersion",
     }
+    assert payload["tor"]["checked"] is True
+    assert payload["tor"]["isTorExit"] is False
 
 
 def test_intel_requires_valid_ip(base_url: str):

@@ -125,3 +125,47 @@ def test_has_network_identity():
     assert scoring.has_network_identity(payload(asn="13335", org="Cloudflare")) is True
     assert scoring.has_network_identity({"results": [{"data": {"user-country": {"country_code": "US"}}}]}) is False
     assert scoring.has_network_identity(None) is False
+
+
+def test_signals_and_formula_version_are_exposed():
+    result = classify("1.2.3.4", payload(country="US", asn="13335", org="Cloudflare, Inc."))
+    assert result["formulaVersion"] == scoring.FORMULA_VERSION
+    assert result["signals"]
+    codes = [signal["code"] for signal in result["signals"]]
+    assert "type_cdn" in codes
+    cdn = next(signal for signal in result["signals"] if signal["code"] == "type_cdn")
+    assert cdn["delta"] == scoring.CDN_SCORE
+    assert "13335" in cdn["source"]
+
+
+def test_known_cloud_asn_overrides_missing_keywords():
+    # 组织名里没有关键词，但 AS 号属于 AWS，仍然应判定为机房。
+    result = classify("3.5.140.1", payload(asn="16509", org="Some Neutral Name"))
+    assert result["ipType"] == scoring.IP_TYPE_HOSTING
+    assert result["serverLike"] is True
+    assert any(signal["source"].startswith("asn:16509") for signal in result["signals"])
+
+
+def test_tor_exit_adds_signal_and_tag():
+    result = classify("185.220.101.1", payload(org="Example Hosting"), tor_exit=True)
+    assert result["flags"]["torExit"] is True
+    assert scoring.TAG_TOR in result["tags"]
+    assert result["proxyLike"] is True
+    assert result["abuseLike"] is True
+    assert any(signal["code"] == "tor_exit" and signal["delta"] == scoring.TOR_SCORE for signal in result["signals"])
+    assert result["level"] == scoring.LEVEL_HIGH
+
+
+def test_dnsbl_signal_lists_zones():
+    result = classify("1.2.3.4", payload(org="Quad9"), dnsbl_listed=True, dnsbl_zones=["bl.spamcop.net"])
+    dnsbl = next(signal for signal in result["signals"] if signal["code"] == "dnsbl")
+    assert dnsbl["delta"] == scoring.DNSBL_SCORE
+    assert dnsbl["detail"] == "bl.spamcop.net"
+    assert "bl.spamcop.net" in dnsbl["source"]
+
+
+def test_private_address_has_no_scoring_signals():
+    result = classify("192.168.1.1")
+    assert result["signals"] == [
+        {"code": "non_global", "label": "非公网地址，不参与风险评分", "delta": 0, "source": "ipaddress", "detail": ""}
+    ]

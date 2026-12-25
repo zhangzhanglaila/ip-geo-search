@@ -161,6 +161,7 @@ docker run --rm -p 8787:8787 -e IPGEOSEARCH_API_KEY=change-me \
 | `IPGEOSEARCH_TMAP_KEY` | 可选，腾讯位置服务 Key（JS API GL）。未设置时页面的地图区域会提示如何配置。 |
 | `IPGEOSEARCH_API_KEY` | 可选，设置后所有接口都要求携带密钥。 |
 | `DNS_SERVER` | 可选，DNS 记录与 DNSBL 查询使用的服务器，默认 `223.5.5.5`。 |
+| `IPGEOSEARCH_TOR_EXIT_LIST` | 可选，本地 Tor 出口 IP 列表文件；设置后不发起网络下载。 |
 
 旧变量名（`IP_UNIFIED_WORKSPACE`、`IP2REGION_ROOT`、`IP_LOCATION_DB_ROOT`、`GEOIP2_PYTHON_ROOT`、`GEOIP2_MMDB`）仍然兼容，但建议改用上表的新名字。
 
@@ -200,7 +201,9 @@ docker run --rm -p 8787:8787 -e IPGEOSEARCH_API_KEY=change-me \
 
 响应还包含一个 `timezone` 字段（`{"id": "Asia/Shanghai", "source": "ip-location-db", "country": "CN"}`，无法确定时为 `null`）。默认数据集会在 `user-country`、`origin-asn` 之外自动加入一个存在的城市级数据集（优先 `dbip-city-lite`）。
 
-除 `results` 之外，响应还包含一个 `risk` 字段：IP 类型判定与风险评分，含 `ipType`、`score`、`level`（`low` / `medium` / `high`）、`summary`、`tags`、`proxyLike`、`serverLike`、`abuseLike`。`/intel` 的 `privacy` 字段与它结构一致，两者由同一套规则产出。
+除 `results` 之外，响应还包含一个 `risk` 字段：IP 类型判定与风险评分，含 `ipType`、`score`、`level`（`low` / `medium` / `high`）、`summary`、`tags`、`proxyLike`、`serverLike`、`abuseLike`、`signals`（逐条加分项：`code` / `label` / `delta` / `source` / `detail`）与 `formulaVersion`。`/intel` 的 `privacy` 字段与它结构一致，两者由同一套规则产出。
+
+信誉评分结合运营商名称关键词、已知云厂商/CDN 的 ASN 表（AWS、Google Cloud、Azure、Cloudflare、Akamai、Fastly 等）、Tor 出口节点列表与 DNSBL 命中情况。Tor 列表来源优先 `IPGEOSEARCH_TOR_EXIT_LIST` 指定的本地文件，其次是 24 小时有效期的磁盘缓存，缺失时才尝试下载官方列表；拿不到列表时标记为未知，不会当作“不是 Tor”。
 
 ### 环境
 
@@ -375,6 +378,7 @@ Mounting only the sources you need is supported: an unmounted source reports an 
 | `IPGEOSEARCH_TMAP_KEY` | Optional Tencent Location Service key (JS API GL). When unset, the map area explains how to configure it. |
 | `IPGEOSEARCH_API_KEY` | Optional. When set, every endpoint requires the key. |
 | `DNS_SERVER` | Optional DNS server used for record and DNSBL lookups. Defaults to `223.5.5.5`. |
+| `IPGEOSEARCH_TOR_EXIT_LIST` | Optional local Tor exit IP list file; when set, no network download is attempted. |
 
 The previous names (`IP_UNIFIED_WORKSPACE`, `IP2REGION_ROOT`, `IP_LOCATION_DB_ROOT`, `GEOIP2_PYTHON_ROOT`, `GEOIP2_MMDB`) still work, but the new names above are preferred.
 
@@ -414,7 +418,9 @@ The lookup API returns the queried IP, IP version, and a `results` array. Each i
 
 The response also carries a `timezone` field (`{"id": "Asia/Shanghai", "source": "ip-location-db", "country": "CN"}`, or `null` when undetermined). By default a city-level dataset is added when present (preferring `dbip-city-lite`).
 
-Besides `results`, the response carries a `risk` field: the IP type and risk assessment with `ipType`, `score`, `level` (`low` / `medium` / `high`), `summary`, `tags`, `proxyLike`, `serverLike`, and `abuseLike`. The `privacy` field of `/intel` has the same shape and is produced by the same rules.
+Besides `results`, the response carries a `risk` field: the IP type and risk assessment with `ipType`, `score`, `level` (`low` / `medium` / `high`), `summary`, `tags`, `proxyLike`, `serverLike`, `abuseLike`, `signals` (each contribution: `code` / `label` / `delta` / `source` / `detail`), and `formulaVersion`. The `privacy` field of `/intel` has the same shape and is produced by the same rules.
+
+The score combines organization-name keywords, a built-in ASN table of well-known cloud/CDN providers (AWS, Google Cloud, Azure, Cloudflare, Akamai, Fastly, ...), the Tor exit list, and DNSBL hits. The Tor list is read from a local file set by `IPGEOSEARCH_TOR_EXIT_LIST`, then a 24h disk cache, and only downloaded when missing; if unavailable the result is reported as unknown rather than "not Tor".
 
 ### Environment
 

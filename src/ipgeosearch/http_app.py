@@ -28,6 +28,7 @@ from .probe import probe_target
 from .rdap import lookup as rdap_lookup
 from .service import IPGeoSearch
 from .targets import is_literal_ip, is_valid_hostname, normalize_host, parse_ip
+from .tor import lookup as tor_lookup
 
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
 REQUEST_TIMEOUT_SECONDS = 15.0
@@ -296,16 +297,26 @@ class LookupHandler(BaseHTTPRequestHandler):
         address = str(ip)
         reverse_payload = reverse_lookup(address)
         dnsbl_payload = dnsbl_lookup(ip)
+        tor_payload = tor_lookup(ip)
         try:
             lookup_payload = self.service.lookup(address, **self._lookup_options(query))
         except Exception as exc:
             lookup_payload = {"ip": address, "results": [], "error": str(exc)}
 
+        dnsbl_matches = dnsbl_payload.get("matches")
+        zones = [
+            str(item.get("zone"))
+            for item in (dnsbl_matches if isinstance(dnsbl_matches, list) else [])
+            if isinstance(item, dict) and item.get("zone")
+        ]
+        tor_exit = tor_payload.get("isTorExit") if tor_payload.get("checked") else None
         privacy = scoring.classify(
             ip,
             lookup_payload,
             extra_text=str(reverse_payload.get("hostname", "")),
-            dnsbl_listed=bool(dnsbl_payload.get("matches")),
+            dnsbl_listed=bool(dnsbl_matches),
+            dnsbl_zones=zones,
+            tor_exit=tor_exit if isinstance(tor_exit, bool) else None,
         )
         self._send_json(
             {
@@ -313,6 +324,7 @@ class LookupHandler(BaseHTTPRequestHandler):
                 "lookup": lookup_payload,
                 "reverseDns": reverse_payload,
                 "dnsbl": dnsbl_payload,
+                "tor": tor_payload,
                 "privacy": privacy,
             }
         )

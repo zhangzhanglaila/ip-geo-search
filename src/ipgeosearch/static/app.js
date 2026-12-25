@@ -824,7 +824,8 @@ function renderIntel(data) {
       ["综合判断", privacy.summary || "-"],
       ["风险分", Number.isFinite(privacy.score) ? `${privacy.score}分` : "-"],
       ["标签", (privacy.tags || []).join("、") || "-"],
-      ["代理/VPN/Tor", flags.proxy ? "疑似" : "未命中"],
+      ["代理/VPN/Tor", flags.proxy || flags.torExit ? "疑似" : "未命中"],
+      ["Tor 出口节点", intel.tor?.checked ? (intel.tor.isTorExit ? "是" : "否") : "未知"],
       ["云服务/机房", flags.hosting ? "疑似" : "未命中"],
       ["CDN", flags.cdn ? "疑似" : "未命中"]
     ]),
@@ -876,6 +877,8 @@ function applyIntelRisk(data) {
   if (privacy.level) data.riskLevel = privacy.level;
   if (privacy.summary) data.riskSummary = privacy.summary;
   if (privacy.ipType) data.ipType = privacy.ipType;
+  if (Array.isArray(privacy.signals)) data.riskSignals = privacy.signals;
+  if (privacy.formulaVersion) data.riskFormulaVersion = privacy.formulaVersion;
   data.proxyLike = Boolean(privacy.proxyLike ?? privacy.flags?.proxy);
   data.isServerLike = Boolean(privacy.serverLike ?? privacy.flags?.hosting ?? privacy.flags?.cdn);
   data.abuseLike = Boolean(privacy.abuseLike ?? privacy.flags?.dnsblListed);
@@ -1040,6 +1043,8 @@ function normalize(payload) {
     riskLevel: risk.level || "",
     riskSummary: risk.summary || "",
     riskTags: Array.isArray(risk.tags) ? risk.tags : [],
+    riskSignals: Array.isArray(risk.signals) ? risk.signals : [],
+    riskFormulaVersion: risk.formulaVersion || "",
     isServerLike: Boolean(risk.serverLike),
     isProxyLike: Boolean(risk.proxyLike),
     isAbuseLike: Boolean(risk.abuseLike),
@@ -1124,6 +1129,24 @@ function renderRisk(data = {}) {
   riskSummary.textContent = data.riskSummary || "暂无评估";
   const tags = data.riskTags?.length ? data.riskTags : ["常规网络"];
   riskTags.innerHTML = tags.map((tag) => `<span>${escapeHtml(tag)}</span>`).join("");
+  const signals = Array.isArray(data.riskSignals) ? data.riskSignals : [];
+  let list = riskTags.parentElement.querySelector(".risk-signals");
+  if (!list) {
+    list = document.createElement("ul");
+    list.className = "risk-signals";
+    riskTags.parentElement.appendChild(list);
+  }
+  if (!signals.length) {
+    list.innerHTML = `<li class="muted">暂无加分信号</li>`;
+  } else {
+    list.innerHTML = signals
+      .map((signal) => `<li><span>${escapeHtml(signal.label || signal.code)}</span><b>+${escapeHtml(signal.delta)}</b></li>`)
+      .join("");
+  }
+  const version = data.riskFormulaVersion ? `<p class="risk-version">评分公式版本 ${escapeHtml(data.riskFormulaVersion)}</p>` : "";
+  const oldVersion = riskTags.parentElement.querySelector(".risk-version");
+  if (oldVersion) oldVersion.remove();
+  if (version) riskTags.parentElement.insertAdjacentHTML("beforeend", version);
 }
 
 function deviceTimezone() {

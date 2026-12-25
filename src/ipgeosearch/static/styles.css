@@ -1272,3 +1272,38 @@ body.theme-dark .api-grid code {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* 评分信号列表 */
+.risk-signals {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  font-size: 12px;
+}
+
+.risk-signals li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.risk-signals li.muted {
+  color: var(--muted);
+}
+
+.risk-signals b {
+  color: var(--pink);
+}
+
+.risk-version {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
