@@ -78,7 +78,7 @@ def summarize(payload: dict[str, object]) -> dict[str, object]:
     end = str(payload.get("endAddress", "") or "")
     if start and end:
         try:
-            network = ipaddress.summarize_address_range(ipaddress.ip_address(start), ipaddress.ip_address(end))
+            network = list(ipaddress.summarize_address_range(ipaddress.ip_address(start), ipaddress.ip_address(end)))
             prefix = network[0].compressed if len(network) == 1 else ", ".join(item.compressed for item in network[:4])
         except ValueError:
             prefix = ""
