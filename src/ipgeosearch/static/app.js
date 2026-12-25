@@ -51,6 +51,15 @@ const fingerprintButton = document.querySelector("#fingerprintButton");
 const copyBrowserButton = document.querySelector("#copyBrowserButton");
 const webrtcResults = document.querySelector("#webrtcResults");
 const fingerprintResult = document.querySelector("#fingerprintResult");
+const subnetInput = document.querySelector("#subnetInput");
+const subnetButton = document.querySelector("#subnetButton");
+const subnetResult = document.querySelector("#subnetResult");
+const rangeInput = document.querySelector("#rangeInput");
+const rangeButton = document.querySelector("#rangeButton");
+const rangeResult = document.querySelector("#rangeResult");
+const macInput = document.querySelector("#macInput");
+const macButton = document.querySelector("#macButton");
+const macResult = document.querySelector("#macResult");
 
 const HISTORY_KEY = "ipgeosearch.history";
 const THEME_KEY = "ipgeosearch.theme";
@@ -180,6 +189,10 @@ copyBrowserButton?.addEventListener("click", async () => {
   if (fingerprintResult?.textContent?.trim()) lines.push(`fingerprint: ${fingerprintResult.textContent.trim()}`);
   await copyText(lines.join("\n"), copyBrowserButton);
 });
+
+subnetButton?.addEventListener("click", calcSubnet);
+rangeButton?.addEventListener("click", calcRange);
+macButton?.addEventListener("click", lookupMac);
 
 myIpButton?.addEventListener("click", async () => {
   myIpButton.disabled = true;
@@ -1512,6 +1525,244 @@ async function computeFingerprint() {
         return `<li><span>${escapeHtml(key)}</span><b>${escapeHtml(text.length > 90 ? `${text.slice(0, 90)}...` : text)}</b></li>`;
       }).join("")}
     </ul>
+  `;
+}
+
+function parseIpv4(text) {
+  const parts = text.split(".");
+  if (parts.length !== 4) return null;
+  const bytes = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : NaN));
+  if (bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)) return null;
+  return bytes;
+}
+
+function ipv4ToInt(bytes) {
+  return ((bytes[0] << 24) >>> 0) + (bytes[1] << 16) + (bytes[2] << 8) + bytes[3];
+}
+
+function intToIpv4(value) {
+  return [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join(".");
+}
+
+function parseIpv6(text) {
+  if (!text.includes(":")) return null;
+  let groups = text.toLowerCase().split(":");
+  let tail = [];
+  if (groups.length && groups[groups.length - 1].includes(".")) {
+    const v4 = parseIpv4(groups.pop());
+    if (!v4) return null;
+    tail = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
+  }
+  const empty = groups.indexOf("");
+  let head = groups.filter((group) => group !== "");
+  let words = [];
+  const parseGroups = (items) => items.map((group) => (/^[0-9a-f]{1,4}$/.test(group) ? parseInt(group, 16) : NaN));
+  const parsed = parseGroups(head);
+  if (parsed.some((word) => Number.isNaN(word))) return null;
+  if (empty === -1) {
+    words = parsed;
+  } else {
+    const missing = 8 - parsed.length - tail.length;
+    if (missing < 1) return null;
+    words = [...parsed, ...new Array(missing).fill(0)];
+  }
+  words = [...words, ...tail];
+  if (words.length !== 8) return null;
+  return words;
+}
+
+function parseCidr(text, version) {
+  const [addr, prefixText] = String(text || "").trim().split("/");
+  if (prefixText === undefined || !/^\d+$/.test(prefixText)) return null;
+  const prefix = Number(prefixText);
+  const maxBits = version === 4 ? 32 : 128;
+  if (prefix < 0 || prefix > maxBits) return null;
+  return { addr: addr.trim(), prefix, maxBits };
+}
+
+function expandIpv6(words) {
+  return words.map((word) => word.toString(16)).join(":");
+}
+
+function compressIpv6(words) {
+  let bestStart = -1;
+  let bestLen = 0;
+  let start = -1;
+  for (let index = 0; index <= words.length; index += 1) {
+    if (index < words.length && words[index] === 0) {
+      if (start === -1) start = index;
+    } else if (start !== -1) {
+      const len = index - start;
+      if (len > bestLen && len > 1) {
+        bestStart = start;
+        bestLen = len;
+      }
+      start = -1;
+    }
+  }
+  const hex = words.map((word) => word.toString(16));
+  if (bestLen < 2) return hex.join(":");
+  const left = hex.slice(0, bestStart).join(":");
+  const right = hex.slice(bestStart + bestLen).join(":");
+  return `${left}::${right}`;
+}
+
+function calcSubnet() {
+  if (!subnetResult) return;
+  const raw = subnetInput.value.trim();
+  const v4 = parseCidr(raw, 4);
+  const v6 = parseCidr(raw, 6);
+  const cidr = v4 || v6;
+  if (!cidr) {
+    subnetResult.textContent = "请输入合法的 CIDR，例如 192.168.1.10/24 或 2001:db8::/48。";
+    return;
+  }
+  if (cidr.maxBits === 32) {
+    const bytes = parseIpv4(cidr.addr);
+    if (!bytes) {
+      subnetResult.textContent = "IPv4 地址格式不正确。";
+      return;
+    }
+    const value = ipv4ToInt(bytes);
+    const hostBits = 32 - cidr.prefix;
+    const mask = hostBits === 32 ? 0 : (0xffffffff << hostBits) >>> 0;
+    const network = (value & mask) >>> 0;
+    const broadcast = (network | (~mask >>> 0)) >>> 0;
+    const size = hostBits === 32 ? 4294967296 : 2 ** hostBits;
+    const usable = cidr.prefix === 32 ? 1 : cidr.prefix === 31 ? 2 : Math.max(0, size - 2);
+    subnetResult.innerHTML = `
+      <div><span>网络地址</span><b>${intToIpv4(network)}</b></div>
+      <div><span>广播地址</span><b>${intToIpv4(broadcast)}</b></div>
+      <div><span>子网掩码</span><b>${intToIpv4(mask)}</b></div>
+      <div><span>可用主机</span><b>${usable.toLocaleString()} 个</b></div>
+      <div><span>CIDR</span><b>${intToIpv4(network)}/${cidr.prefix}</b></div>
+    `;
+    return;
+  }
+  const words = parseIpv6(cidr.addr);
+  if (!words) {
+    subnetResult.textContent = "IPv6 地址格式不正确。";
+    return;
+  }
+  const full = words.reduce((acc, word) => (BigInt(acc) << 16n) + BigInt(word), 0n);
+  const hostBits = 128 - cidr.prefix;
+  const mask = hostBits === 128 ? 0n : ((1n << 128n) - 1n) ^ ((1n << BigInt(hostBits)) - 1n);
+  const network = full & mask;
+  const last = network | ((1n << BigInt(hostBits)) - 1n);
+  const toWords = (value) => Array.from({ length: 8 }, (_, index) => Number((value >> BigInt(112 - index * 16)) & 0xffffn));
+  subnetResult.innerHTML = `
+    <div><span>网络地址</span><b>${compressIpv6(toWords(network))}</b></div>
+    <div><span>末地址</span><b>${compressIpv6(toWords(last))}</b></div>
+    <div><span>地址数量</span><b>${hostBits === 128 ? "2^128" : `2^${hostBits}`} 个</b></div>
+    <div><span>展开形式</span><b>${expandIpv6(toWords(network))}</b></div>
+  `;
+}
+
+function calcRange() {
+  if (!rangeResult) return;
+  const raw = rangeInput.value.trim();
+  const v4 = parseCidr(raw, 4);
+  if (v4) {
+    const bytes = parseIpv4(v4.addr);
+    if (!bytes) {
+      rangeResult.textContent = "IPv4 地址格式不正确。";
+      return;
+    }
+    const value = ipv4ToInt(bytes);
+    const hostBits = 32 - v4.prefix;
+    const mask = hostBits === 32 ? 0 : (0xffffffff << hostBits) >>> 0;
+    const start = (value & mask) >>> 0;
+    const end = (start | (~mask >>> 0)) >>> 0;
+    rangeResult.innerHTML = `
+      <div><span>起始 IP</span><b>${intToIpv4(start)}</b></div>
+      <div><span>结束 IP</span><b>${intToIpv4(end)}</b></div>
+      <div><span>范围</span><b>${intToIpv4(start)} - ${intToIpv4(end)}</b></div>
+    `;
+    return;
+  }
+  const v6 = parseCidr(raw, 6);
+  if (!v6) {
+    rangeResult.textContent = "请输入合法的 CIDR，例如 10.0.0.0/8。";
+    return;
+  }
+  const words = parseIpv6(v6.addr);
+  if (!words) {
+    rangeResult.textContent = "IPv6 地址格式不正确。";
+    return;
+  }
+  const full = words.reduce((acc, word) => (BigInt(acc) << 16n) + BigInt(word), 0n);
+  const hostBits = 128 - v6.prefix;
+  const mask = hostBits === 128 ? 0n : ((1n << 128n) - 1n) ^ ((1n << BigInt(hostBits)) - 1n);
+  const start = full & mask;
+  const end = start | ((1n << BigInt(hostBits)) - 1n);
+  const toWords = (value) => Array.from({ length: 8 }, (_, index) => Number((value >> BigInt(112 - index * 16)) & 0xffffn));
+  rangeResult.innerHTML = `
+    <div><span>起始 IP</span><b>${compressIpv6(toWords(start))}</b></div>
+    <div><span>结束 IP</span><b>${compressIpv6(toWords(end))}</b></div>
+  `;
+}
+
+const OUI_PREFIXES = {
+  "00:00:0C": "Cisco Systems",
+  "00:1A:2B": "示例厂商（测试用）",
+  "00:1B:63": "Apple",
+  "00:1C:B3": "Apple",
+  "00:50:56": "VMware",
+  "00:0C:29": "VMware",
+  "00:05:69": "VMware",
+  "00:1A:11": "Google",
+  "00:25:9C": "Cisco-Linksys",
+  "00:16:3E": "Xen 虚拟化",
+  "08:00:27": "VirtualBox",
+  "52:54:00": "QEMU/KVM",
+  "DC:A6:32": "Raspberry Pi",
+  "B8:27:EB": "Raspberry Pi",
+  "F4:F5:D8": "Google",
+  "3C:5A:B4": "Google",
+  "00:1D:D8": "Microsoft",
+  "00:15:5D": "Microsoft Hyper-V",
+  "00:03:FF": "Microsoft Virtual PC",
+  "00:1E:C9": "Dell",
+  "00:14:22": "Dell",
+  "00:18:8B": "Dell",
+  "00:24:E8": "Dell",
+  "00:1F:29": "HP",
+  "00:1F:C6": "ASUSTek",
+  "00:26:18": "ASUSTek",
+  "04:D4:C4": "ASUSTek",
+  "F0:9F:C2": "Ubiquiti",
+  "78:8A:20": "Ubiquiti",
+  "00:0D:93": "Apple",
+  "00:17:F2": "Apple",
+  "00:1F:F3": "Apple",
+  "AC:DE:48": "Apple",
+  "00:1E:65": "Intel",
+  "00:21:5C": "Intel",
+  "3C:97:0E": "Intel",
+  "00:1B:21": "Intel",
+  "00:0E:35": "Intel",
+  "00:24:D7": "Intel"
+};
+
+function lookupMac() {
+  if (!macResult) return;
+  const normalized = macInput.value.trim().toUpperCase().replace(/[^0-9A-F:]/g, "");
+  if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(normalized)) {
+    macResult.textContent = "请输入 6 段十六进制 MAC 地址，例如 00:1A:2B:3C:4D:5E。";
+    return;
+  }
+  const firstByte = parseInt(normalized.slice(0, 2), 16);
+  const secondBit = Boolean(firstByte & 0x02);
+  const firstBit = Boolean(firstByte & 0x01);
+  const vendor = OUI_PREFIXES[normalized.slice(0, 8)] || "未收录的 OUI 前缀";
+  const scope = secondBit ? "本地管理地址（常见于虚拟网卡/随机 MAC）" : "全球唯一地址（厂商分配）";
+  const kind = firstBit ? "组播地址" : "单播地址";
+  macResult.innerHTML = `
+    <div><span>规范格式</span><b>${normalized}</b></div>
+    <div><span>OUI 前缀</span><b>${normalized.slice(0, 8)}</b></div>
+    <div><span>厂商</span><b>${escapeHtml(vendor)}</b></div>
+    <div><span>地址范围</span><b>${escapeHtml(scope)}</b></div>
+    <div><span>类型</span><b>${escapeHtml(kind)}</b></div>
   `;
 }
 

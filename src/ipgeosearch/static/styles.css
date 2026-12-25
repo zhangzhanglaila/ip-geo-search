@@ -1502,3 +1502,73 @@ body.theme-dark .api-grid code {
   color: var(--muted);
   font-weight: 700;
 }
+
+/* 网络计算器 */
+.toolkit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px;
+}
+
+.toolkit-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 2px solid var(--outline);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.toolkit-card h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.toolkit-card input {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 2px solid var(--outline);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+body.theme-dark .toolkit-card input {
+  background: #101725;
+}
+
+.toolkit-card button {
+  min-height: 36px;
+  border: 2px solid var(--outline);
+  border-radius: 8px;
+  background: var(--blue);
+  color: var(--outline);
+  font: inherit;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.toolkit-result {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.toolkit-result div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.toolkit-result span {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.toolkit-result b {
+  word-break: break-all;
+  text-align: right;
+}

@@ -34,6 +34,7 @@ ip-geo-search 是一个本地运行的 IP 与域名地理位置查询工具，�
 | 导出 | 批量结果可导出为 CSV 或 JSON，包含 IP 类型、风险、ASN 与 ISP 字段。 |
 | 部署 | 可选 API Key 保护、[Docker](https://www.docker.com/) 部署、轻量 HTTP 接口，以及内置 API 文档面板。 |
 | 浏览器工具 | 展示 User Agent、屏幕、语言、时区等设备信息；可检测 WebRTC ICE 候选地址，并在本地计算浏览器指纹（SHA-256）。 |
+| 网络计算器 | 纯前端实现子网计算器、CIDR 转 IP 范围与 MAC 地址查询（内置常见 OUI 厂商表）。 |
 | 主题 | 明暗动漫风主题切换。 |
 
 ### 快速开始
@@ -255,6 +256,7 @@ ip-geo-search is a locally-run IP and domain geolocation search tool with a play
 | Export | Export batch results to CSV or JSON with IP type, risk, ASN, and ISP fields. |
 | Deployment | Optional API key protection, [Docker](https://www.docker.com/) support, a lightweight HTTP API, and a built-in API docs panel. |
 | Browser tools | Shows User Agent, screen, language, timezone, etc.; detects WebRTC ICE candidates and computes a local browser fingerprint (SHA-256). |
+| Network calculators | Client-side subnet calculator, CIDR-to-range converter, and MAC address lookup (built-in common OUI vendor table). |
 | Theme | Light / dark anime-style theme switch. |
 
 ### Quick Start

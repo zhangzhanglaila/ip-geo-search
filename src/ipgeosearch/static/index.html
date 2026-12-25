@@ -211,6 +211,33 @@
         <div class="fingerprint-result" id="fingerprintResult"></div>
       </section>
 
+      <section class="panel toolkit-panel">
+        <header>
+          <span>●</span>
+          <h2>网络计算器</h2>
+        </header>
+        <div class="toolkit-grid">
+          <div class="toolkit-card">
+            <h3>子网计算器</h3>
+            <input id="subnetInput" type="text" placeholder="例如 192.168.1.10/24 或 2001:db8::/48" />
+            <button type="button" id="subnetButton">计算</button>
+            <div class="toolkit-result" id="subnetResult"></div>
+          </div>
+          <div class="toolkit-card">
+            <h3>CIDR 转 IP 范围</h3>
+            <input id="rangeInput" type="text" placeholder="例如 10.0.0.0/8" />
+            <button type="button" id="rangeButton">转换</button>
+            <div class="toolkit-result" id="rangeResult"></div>
+          </div>
+          <div class="toolkit-card">
+            <h3>MAC 地址查询</h3>
+            <input id="macInput" type="text" placeholder="例如 00:1A:2B:3C:4D:5E" />
+            <button type="button" id="macButton">查询</button>
+            <div class="toolkit-result" id="macResult"></div>
+          </div>
+        </div>
+      </section>
+
       <section class="panel api-panel">
         <header><span>●</span><h2>API 文档</h2></header>
         <div class="api-grid">
