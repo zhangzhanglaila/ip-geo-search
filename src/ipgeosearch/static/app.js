@@ -40,6 +40,7 @@ const riskSummary = document.querySelector("#riskSummary");
 const riskTags = document.querySelector("#riskTags");
 const analysisBody = document.querySelector("#analysisBody");
 const mapNote = document.querySelector("#mapNote");
+const timezoneResults = document.querySelector("#timezoneResults");
 
 const HISTORY_KEY = "ipgeosearch.history";
 const THEME_KEY = "ipgeosearch.theme";
@@ -626,6 +627,7 @@ function render(payload, data) {
   renderAnalysis(data);
   renderDns(data.dns);
   renderIntel(data);
+  renderTimezone(data);
 
   if (data.position) {
     updateMap(data.position.lat, data.position.lon, mapPopupHtml(data), mapMarkerLabel(data));
@@ -644,6 +646,7 @@ function renderError(error) {
   basicCoords.textContent = "-";
   renderDns(null);
   renderIntel(null);
+  renderTimezone(null);
   mapNote.textContent = error.message;
 }
 
@@ -1021,6 +1024,7 @@ function normalize(payload) {
   const locationDetail = [location, carrier].filter(Boolean).join("/");
   // 类型与风险评分由后端统一给出（见 scoring.py），前端不再自行判断。
   const risk = payload.risk || {};
+  const timezone = payload.timezone || null;
 
   return {
     ip: payload.ip,
@@ -1039,6 +1043,7 @@ function normalize(payload) {
     isServerLike: Boolean(risk.serverLike),
     isProxyLike: Boolean(risk.proxyLike),
     isAbuseLike: Boolean(risk.abuseLike),
+    timezone,
     position,
     coords: position ? `${position.lon.toFixed(6)}, ${position.lat.toFixed(6)}` : "",
     mapLabel: position
@@ -1119,6 +1124,111 @@ function renderRisk(data = {}) {
   riskSummary.textContent = data.riskSummary || "暂无评估";
   const tags = data.riskTags?.length ? data.riskTags : ["常规网络"];
   riskTags.innerHTML = tags.map((tag) => `<span>${escapeHtml(tag)}</span>`).join("");
+}
+
+function deviceTimezone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
+
+function timezoneOffsetMinutes(timeZone, date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "shortOffset",
+      hour: "2-digit",
+      minute: "2-digit"
+    }).formatToParts(date);
+    const zoneName = parts.find((part) => part.type === "timeZoneName")?.value || "";
+    const match = zoneName.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+    if (match) {
+      const sign = match[1] === "-" ? -1 : 1;
+      return sign * (Number(match[2]) * 60 + Number(match[3] || 0));
+    }
+    if (/GMT|UTC/.test(zoneName)) return 0;
+  } catch {
+    // 浏览器不支持 IANA 时区时走固定偏移兜底
+  }
+  return null;
+}
+
+function formatTimezoneOffset(minutes) {
+  if (!Number.isFinite(minutes)) return "未知";
+  const sign = minutes < 0 ? "-" : "+";
+  const abs = Math.abs(minutes);
+  const hours = Math.floor(abs / 60);
+  const mins = abs % 60;
+  return `UTC${sign}${hours}${mins ? `:${String(mins).padStart(2, "0")}` : ""}`;
+}
+
+function formatTimezoneClock(timeZone, minutes) {
+  const now = new Date();
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat("zh-CN", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        weekday: "short",
+        hour12: false
+      }).format(now);
+    } catch {
+      // fall through
+    }
+  }
+  if (Number.isFinite(minutes) && timeZone === "") {
+    const shifted = new Date(now.getTime() + minutes * 60000);
+    return `${String(shifted.getUTCHours()).padStart(2, "0")}:${String(shifted.getUTCMinutes()).padStart(2, "0")}`;
+  }
+  return "--:--";
+}
+
+function renderTimezone(data = null) {
+  if (!timezoneResults) return;
+  if (!data || !data.timezone?.id) {
+    timezoneResults.innerHTML = `<div class="tz-empty">${data ? "该 IP 没有可用的时区数据（数据源未提供，或所在国家有多个时区）。" : "查询后对比设备时区与 IP 所在时区。"}</div>`;
+    return;
+  }
+  const ipTz = data.timezone.id;
+  const deviceTz = deviceTimezone();
+  const deviceOffset = -new Date().getTimezoneOffset();
+  const ipOffset = timezoneOffsetMinutes(ipTz);
+  const diffHours = ipOffset === null ? null : (deviceOffset - ipOffset) / 60;
+  let verdictClass = "ok";
+  let verdictText;
+  if (!deviceTz) {
+    verdictClass = "unknown";
+    verdictText = "浏览器未暴露时区，无法对比";
+  } else if (deviceTz === ipTz || (diffHours !== null && Math.abs(diffHours) < 0.01)) {
+    verdictText = "一致：设备时区与 IP 所在时区相同";
+  } else {
+    verdictClass = "warn";
+    const hours = diffHours === null ? null : Math.abs(diffHours);
+    const diffText = hours === null ? "" : `，相差 ${hours % 1 === 0 ? hours : hours.toFixed(1)} 小时`;
+    verdictText = `不一致：设备时区与 IP 所在时区不同${diffText}（可能使用了代理/VPN，或设备时区设置异常）`;
+  }
+  const sourceLabel = { "ip-location-db": "城市级数据集", geoip2: "GeoIP2", "country-map": "国家映射表" }[data.timezone.source] || data.timezone.source;
+  const rows = [
+    ["设备时区", deviceTz || "未知", formatTimezoneOffset(deviceOffset), formatTimezoneClock(deviceTz, deviceOffset)],
+    ["IP 所在时区", ipTz, formatTimezoneOffset(ipOffset), formatTimezoneClock(ipTz, ipOffset)]
+  ];
+  timezoneResults.innerHTML = `
+    <div class="tz-table">
+      ${rows.map(([label, tz, offset, clock]) => `
+        <div class="tz-row">
+          <span>${escapeHtml(label)}</span>
+          <strong>${escapeHtml(tz)}</strong>
+          <span>${escapeHtml(offset)}</span>
+          <span>当地时间 ${escapeHtml(clock)}</span>
+        </div>
+      `).join("")}
+    </div>
+    <div class="tz-verdict ${verdictClass}">${escapeHtml(verdictText)}</div>
+    <div class="tz-source">时区来源：${escapeHtml(sourceLabel)}</div>
+  `;
 }
 
 function renderAnalysis(data = {}) {

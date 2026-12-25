@@ -9,13 +9,15 @@ from collections import OrderedDict
 from copy import deepcopy
 from typing import Any
 
-from . import scoring
+from . import geo_meta, scoring
 from .config import Paths
 from .geoip2_adapter import GeoIp2Adapter
 from .ip2region_adapter import Ip2RegionAdapter
 from .ip_location_db import IpLocationDb
 
 DEFAULT_CSV_DATASETS = ["user-country", "origin-asn"]
+# 默认额外启用一个城市级数据集（若仓库里存在），用于拿城市、坐标与时区；按优先级挑选。
+DEFAULT_CITY_DATASET_CANDIDATES = ["dbip-city-lite", "geolite2-city", "ip2location-lite", "iptoasn-city"]
 DEFAULT_SOURCES = ["ip2region", "ip-location-db", "geoip2"]
 CACHE_TTL_SECONDS = 60.0
 CACHE_MAX_ENTRIES = 512
@@ -39,10 +41,10 @@ class IPGeoSearch:
         cache_max_entries: int = CACHE_MAX_ENTRIES,
     ) -> None:
         self.paths = paths or Paths.from_env()
-        self.csv_datasets = tuple(csv_datasets or DEFAULT_CSV_DATASETS)
         self.ip2region = Ip2RegionAdapter(self.paths.ip2region_root, ip2region_cache)
         self.ip_location_db = IpLocationDb(self.paths.ip_location_db_root)
         self.geoip2 = GeoIp2Adapter(self.paths.geoip2_python_root, self.paths.geoip2_mmdb)
+        self.csv_datasets = tuple(csv_datasets if csv_datasets else self._default_datasets())
         self._cache_ttl = cache_ttl
         self._cache_max_entries = cache_max_entries
         self._cache: OrderedDict[CacheKey, tuple[float, dict[str, Any]]] = OrderedDict()
@@ -78,8 +80,26 @@ class IPGeoSearch:
         }
         # 类型与风险评分统一在这里产出，前端与 /intel 都直接复用，避免两套规则漂移。
         payload["risk"] = scoring.classify(parsed, payload)
+        payload["timezone"] = geo_meta.extract_timezone(payload)
         self._cache_put(cache_key, payload)
         return deepcopy(payload)
+
+    def _default_datasets(self) -> list[str]:
+        """基础数据集 + 仓库里实际存在、优先级最高的城市级数据集。"""
+        datasets = list(DEFAULT_CSV_DATASETS)
+        try:
+            available = set(self.ip_location_db.available_datasets())
+        except OSError:
+            available = set()
+        for candidate in DEFAULT_CITY_DATASET_CANDIDATES:
+            if candidate in available:
+                datasets.append(candidate)
+                break
+        else:
+            cities = sorted(name for name in available if name.endswith("-city"))
+            if cities:
+                datasets.append(cities[0])
+        return datasets
 
     def available_csv_datasets(self) -> list[str]:
         return self.ip_location_db.available_datasets()

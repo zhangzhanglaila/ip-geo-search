@@ -27,6 +27,7 @@ ip-geo-search 是一个本地运行的 IP 与域名地理位置查询工具，�
 | DNS | 支持 A、AAAA、CNAME、MX、NS 记录查询与反向 DNS 查询。 |
 | 归属 | 通过 RDAP / WHOIS 汇总公网 IP 归属与分配信息。 |
 | 情报 | DNSBL 黑名单检查，启发式识别代理、VPN、Tor、CDN、托管、移动网络与私有地址，并对 80/443 端口做 TCP 连通探测。 |
+| 时区 | 从城市级数据集 / GeoIP2 提取 IP 所在时区（无数据时对单一主体时区国家映射兜底），对比设备时区并提示是否存在偏差。 |
 | 地图 | 腾讯地图 GL JS 在线底图、单点与多点标注、同坐标聚合、批量筛选、可选热力图与顺序连线、丰富弹窗，以及点击结果定位。 |
 | 历史 | 查询历史支持一键重查、收藏、单条删除与全部清空。 |
 | 批量 | 支持 TXT/CSV 导入、去重、失败重试与结果统计。 |
@@ -197,6 +198,8 @@ docker run --rm -p 8787:8787 -e IPGEOSEARCH_API_KEY=change-me \
 | `data` | 匹配到的位置、网络、ASN 或坐标数据。 |
 | `error` | 查询模块无法返回数据时的错误信息。 |
 
+响应还包含一个 `timezone` 字段（`{"id": "Asia/Shanghai", "source": "ip-location-db", "country": "CN"}`，无法确定时为 `null`）。默认数据集会在 `user-country`、`origin-asn` 之外自动加入一个存在的城市级数据集（优先 `dbip-city-lite`）。
+
 除 `results` 之外，响应还包含一个 `risk` 字段：IP 类型判定与风险评分，含 `ipType`、`score`、`level`（`low` / `medium` / `high`）、`summary`、`tags`、`proxyLike`、`serverLike`、`abuseLike`。`/intel` 的 `privacy` 字段与它结构一致，两者由同一套规则产出。
 
 ### 环境
@@ -238,6 +241,7 @@ ip-geo-search is a locally-run IP and domain geolocation search tool with a play
 | DNS | A / AAAA / CNAME / MX / NS record lookup and reverse DNS lookup. |
 | Ownership | RDAP / WHOIS summary for public IP ownership and allocation data. |
 | Intelligence | DNSBL blacklist checks; heuristic proxy, VPN, Tor, CDN, hosting, mobile, and private detection; TCP probe on ports 80 and 443. |
+| Timezone | Extracts the IP timezone from the city dataset / GeoIP2 (with a country-map fallback for single-timezone countries) and compares it with the device timezone. |
 | Map | Tencent Maps GL JS basemap, single- and multi-point markers, same-coordinate grouping, batch filters, optional heatmap and order lines, rich popups, and click-to-focus. |
 | History | Query history with one-click re-query, favorites, item deletion, and clear-all. |
 | Batch | TXT/CSV import, duplicate removal, failure retry, and result summary. |
@@ -407,6 +411,8 @@ The lookup API returns the queried IP, IP version, and a `results` array. Each i
 | `ok` | Whether the lookup succeeded. |
 | `data` | Matched location, network, ASN, or coordinate data. |
 | `error` | Error message when a lookup module cannot return data. |
+
+The response also carries a `timezone` field (`{"id": "Asia/Shanghai", "source": "ip-location-db", "country": "CN"}`, or `null` when undetermined). By default a city-level dataset is added when present (preferring `dbip-city-lite`).
 
 Besides `results`, the response carries a `risk` field: the IP type and risk assessment with `ipType`, `score`, `level` (`low` / `medium` / `high`), `summary`, `tags`, `proxyLike`, `serverLike`, and `abuseLike`. The `privacy` field of `/intel` has the same shape and is produced by the same rules.
 

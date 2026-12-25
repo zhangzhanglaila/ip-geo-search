@@ -141,3 +141,41 @@ def test_lookup_rejects_invalid_ip(tmp_path: Path):
 
     with pytest.raises(ValueError):
         build_service(tmp_path).lookup("not-an-ip")
+
+
+def test_payload_includes_timezone(tmp_path: Path):
+    service = build_service(tmp_path)
+    path = tmp_path / "ip-location-db" / "dbip-city-lite"
+    path.mkdir(parents=True)
+    (path / "dbip-city-lite-ipv4.csv").write_text("1.0.0.0,1.0.0.255,US,,,,\n", encoding="utf-8")
+    payload = service.lookup("8.8.8.8")
+    # 无城市数据时退回到 ip2region 给出的 US：美国多时区，不应硬给答案
+    assert payload["timezone"] is None
+    assert "timezone" in payload
+
+
+def test_default_datasets_include_existing_city_dataset(tmp_path: Path):
+    root = tmp_path / "ip-location-db"
+    (root / "dbip-city-lite").mkdir(parents=True)
+    (root / "dbip-city-lite" / "dbip-city-lite-ipv4.csv").write_text("", encoding="utf-8")
+    paths = Paths(
+        workspace=tmp_path,
+        ip2region_root=tmp_path / "ip2region",
+        ip_location_db_root=root,
+        geoip2_python_root=tmp_path / "GeoIP2-python",
+        geoip2_mmdb=None,
+    )
+    service = IPGeoSearch(paths=paths)
+    assert service.csv_datasets == ("user-country", "origin-asn", "dbip-city-lite")
+
+
+def test_default_datasets_without_city_repo(tmp_path: Path):
+    paths = Paths(
+        workspace=tmp_path,
+        ip2region_root=tmp_path / "ip2region",
+        ip_location_db_root=tmp_path / "missing",
+        geoip2_python_root=tmp_path / "GeoIP2-python",
+        geoip2_mmdb=None,
+    )
+    service = IPGeoSearch(paths=paths)
+    assert service.csv_datasets == ("user-country", "origin-asn")

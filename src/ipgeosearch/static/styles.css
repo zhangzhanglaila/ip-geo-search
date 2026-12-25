@@ -1201,3 +1201,74 @@ body.theme-dark .api-grid code {
     grid-template-columns: repeat(2, max-content);
   }
 }
+
+/* 时区对比 */
+.timezone-panel .tz-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.tz-empty {
+  padding: 14px;
+  border: 2px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.tz-table {
+  display: grid;
+  gap: 8px;
+}
+
+.tz-row {
+  display: grid;
+  grid-template-columns: 96px 1fr 90px auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 2px solid var(--outline);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.tz-row span:first-child {
+  color: var(--muted);
+  font-weight: 750;
+}
+
+.tz-row strong {
+  font-weight: 850;
+}
+
+.tz-verdict {
+  padding: 10px 12px;
+  border: 2px solid var(--outline);
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.tz-verdict.ok {
+  background: rgba(53, 201, 111, 0.16);
+}
+
+.tz-verdict.warn {
+  background: rgba(255, 122, 182, 0.18);
+}
+
+.tz-verdict.unknown {
+  background: rgba(102, 112, 133, 0.14);
+}
+
+.tz-source {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .tz-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
